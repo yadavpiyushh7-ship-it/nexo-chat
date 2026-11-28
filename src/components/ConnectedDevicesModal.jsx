@@ -1,16 +1,44 @@
-import React, { useState, useEffect } from 'react';
-import { Laptop, Smartphone, X, CheckCircle2, ArrowLeft, QrCode, Copy, Check } from 'lucide-react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { Laptop, Smartphone, X, CheckCircle2, ArrowLeft, QrCode, Copy, Check, RefreshCw } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { supabase } from '../lib/supabase';
 
-export default function ConnectedDevicesModal({ isOpen, onClose, user }) {
+const QR_TTL_SECONDS = 60;
+
+export default function ConnectedDevicesModal({
+  isOpen,
+  onClose,
+  user,
+  chats = [],
+  trustedSenderIds = [],
+  blockedSenderIds = [],
+}) {
   const [isLinking, setIsLinking] = useState(false);
   const [successToast, setSuccessToast] = useState('');
   const [linkedDevices, setLinkedDevices] = useState([]);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [linkToken, setLinkToken] = useState(() => 'lt_' + Math.random().toString(36).substring(2, 10) + '_' + Date.now());
+  const [pairId, setPairId] = useState(() =>
+    typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : `pair_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+  );
+  const [secondsLeft, setSecondsLeft] = useState(QR_TTL_SECONDS);
 
-  // Detect genuine current device from navigator.userAgent
+  const userRef = useRef(user);
+  const chatsRef = useRef(chats);
+  userRef.current = user;
+  chatsRef.current = chats;
+
+  const generateFreshPairId = useCallback(() => {
+    const nextId =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `pair_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    setPairId(nextId);
+    setSecondsLeft(QR_TTL_SECONDS);
+    return nextId;
+  }, []);
+
   const getCurrentSession = () => {
     const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
     let os = 'Windows';
@@ -25,70 +53,78 @@ export default function ConnectedDevicesModal({ isOpen, onClose, user }) {
     else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browser = 'Safari';
     else if (/OPR|Opera/i.test(ua)) browser = 'Opera';
 
-    const isMobile = os === 'Android' || os === 'iOS';
-
     return {
       id: 'current_active_session',
       os: `${os} (${browser})`,
       isCurrent: true,
       status: 'Active now',
-      location: 'This Browser Session',
-      isMobile,
+      location: 'Primary Browser Session',
+      isMobile: os === 'Android' || os === 'iOS',
       lastActive: 'Active now',
     };
   };
 
   const currentSession = getCurrentSession();
 
-  // Load secondary devices from localStorage
+  // Sync linked devices list when modal opens or host App updates storage
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem('nexo_linked_devices');
-      if (stored) {
-        setLinkedDevices(JSON.parse(stored));
-      } else {
+    const loadStored = () => {
+      try {
+        const stored = localStorage.getItem('nexo_linked_devices');
+        setLinkedDevices(stored ? JSON.parse(stored) : []);
+      } catch {
         setLinkedDevices([]);
       }
-    } catch {
-      setLinkedDevices([]);
-    }
+    };
+    loadStored();
+    window.addEventListener('nexo-linked-devices-updated', loadStored);
+    return () => window.removeEventListener('nexo-linked-devices-updated', loadStored);
   }, [isOpen]);
 
-  // When opening linking QR mode, generate fresh linkToken and subscribe to Realtime & linked_devices table
+  // 60-second dynamic QR auto-refresh countdown while linking view is open
   useEffect(() => {
     if (!isLinking || !isOpen) return;
+    generateFreshPairId();
 
-    const freshToken = 'lt_' + Math.random().toString(36).substring(2, 10) + '_' + Date.now();
-    setLinkToken(freshToken);
+    const timer = setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          const next =
+            typeof crypto !== 'undefined' && crypto.randomUUID
+              ? crypto.randomUUID()
+              : `pair_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+          setPairId(next);
+          return QR_TTL_SECONDS;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [isLinking, isOpen, generateFreshPairId]);
+
+  // Real-time listener on "nexo-device-sync" + DB "__NEXO_SYNC__:" fallback for active pairId
+  useEffect(() => {
+    if (!isLinking || !isOpen || !pairId) return;
 
     let isCancelled = false;
-    let pollInterval = null;
 
-    // 1. Insert pending link_token into Supabase linked_devices
-    supabase
-      .from('linked_devices')
-      .insert({
-        link_token: freshToken,
-        status: 'pending'
-      })
-      .then(({ error }) => {
-        if (error) console.warn('linked_devices pending insert in modal error:', error);
-      })
-      .catch((err) => console.warn('linked_devices modal insert err:', err));
+    const completePairing = (payload) => {
+      if (isCancelled) return;
+      const incomingPair = payload?.pair_id || payload?.linkToken;
+      if (incomingPair && incomingPair !== pairId) return;
 
-    const handleSuccessfulLink = (devInfoPayload, explicitToken = freshToken) => {
-      const devInfo = devInfoPayload
-        ? { ...devInfoPayload, linkToken: devInfoPayload.linkToken || explicitToken }
-        : {
-            id: `dev_${Date.now()}`,
-            linkToken: explicitToken,
-            os: 'Mobile Device (Nexo App)',
-            isCurrent: false,
-            status: 'Active now',
-            location: 'Linked via Realtime QR',
-            isMobile: true,
-            lastActive: 'Just now'
-          };
+      const devInfo = {
+        id: payload?.device_id || payload?.deviceInfo?.id || `dev_${Date.now()}`,
+        pairId,
+        linkToken: pairId,
+        os: 'Mobile Browser • Linked',
+        isCurrent: false,
+        status: 'Active now',
+        location: payload?.device_label || 'Synced via Realtime QR',
+        isMobile: true,
+        lastActive: 'Just now',
+      };
 
       setLinkedDevices((prev) => {
         const updated = [devInfo, ...prev.filter((d) => d.id !== devInfo.id)];
@@ -98,94 +134,69 @@ export default function ConnectedDevicesModal({ isOpen, onClose, user }) {
         return updated;
       });
 
+      // Push initial state snapshot to scanner over "nexo-device-sync"
+      try {
+        syncChannel.send({
+          type: 'broadcast',
+          event: 'sync_state',
+          payload: {
+            pair_id: pairId,
+            target_device_id: devInfo.id,
+            user: userRef.current,
+            chats: chatsRef.current,
+            trustedSenderIds,
+            blockedSenderIds,
+            syncedAt: new Date().toISOString(),
+          },
+        });
+      } catch {}
+
       setIsLinking(false);
-      setSuccessToast('Linked device added and synced in real time.');
+      setSuccessToast('Mobile Browser • Linked and synced in real time.');
       setTimeout(() => setSuccessToast(''), 4000);
     };
 
-    // 2. Realtime listener (both postgres_changes on table and broadcast channel)
-    const channel = supabase.channel(`device-link-${freshToken}`);
-
-    channel
+    const syncChannel = supabase.channel('nexo-device-sync');
+    syncChannel
+      .on('broadcast', { event: 'pair_request' }, ({ payload }) => {
+        completePairing(payload);
+      })
       .on(
         'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'linked_devices',
-          filter: `link_token=eq.${freshToken}`
-        },
+        { event: 'INSERT', schema: 'public', table: 'messages' },
         (payload) => {
-          if (isCancelled) return;
-          const updated = payload.new;
-          if (updated && updated.status === 'linked') {
-            const devInfo = updated.device_info ? {
-              id: updated.device_info.id || `dev_${Date.now()}`,
-              linkToken: freshToken,
-              os: updated.device_info.os || 'Mobile Device (Linked)',
-              isCurrent: false,
-              status: 'Active now',
-              location: 'Linked via Realtime QR',
-              isMobile: true,
-              lastActive: 'Just now'
-            } : null;
-            handleSuccessfulLink(devInfo, freshToken);
+          const content = payload?.new?.content;
+          if (typeof content === 'string' && content.startsWith('__NEXO_SYNC__:')) {
+            try {
+              const parsed = JSON.parse(content.slice('__NEXO_SYNC__:'.length));
+              if (parsed?.event === 'pair_request') {
+                completePairing(parsed);
+              }
+            } catch {}
           }
         }
       )
-      .on('broadcast', { event: 'device-linked' }, ({ payload }) => {
-        if (isCancelled) return;
-        handleSuccessfulLink(payload?.deviceInfo, payload?.linkToken || freshToken);
-      })
       .subscribe();
 
-    // 3. 2-second Polling fallback on linked_devices
-    pollInterval = setInterval(async () => {
-      if (isCancelled) return;
-      try {
-        const { data } = await supabase
-          .from('linked_devices')
-          .select('*')
-          .eq('link_token', freshToken)
-          .single();
-
-        if (data && data.status === 'linked') {
-          if (pollInterval) clearInterval(pollInterval);
-          const devInfo = data.device_info ? {
-            id: data.device_info.id || `dev_${Date.now()}`,
-            linkToken: freshToken,
-            os: data.device_info.os || 'Mobile Device (Linked)',
-            isCurrent: false,
-            status: 'Active now',
-            location: 'Linked via Realtime QR',
-            isMobile: true,
-            lastActive: 'Just now'
-          } : null;
-          handleSuccessfulLink(devInfo, freshToken);
-        }
-      } catch (err) {}
-    }, 2000);
+    const handleSyncDbEvent = (e) => {
+      if (e?.detail?.event === 'pair_request') {
+        completePairing(e.detail);
+      }
+    };
+    window.addEventListener('nexo-device-sync-msg', handleSyncDbEvent);
 
     return () => {
       isCancelled = true;
-      if (pollInterval) clearInterval(pollInterval);
-      supabase.removeChannel(channel);
+      window.removeEventListener('nexo-device-sync-msg', handleSyncDbEvent);
+      supabase.removeChannel(syncChannel);
     };
-  }, [isLinking, isOpen]);
+  }, [isLinking, isOpen, pairId, trustedSenderIds, blockedSenderIds]);
 
   if (!isOpen) return null;
 
-  const isLocalhost = typeof window !== 'undefined' && (
-    window.location.hostname === 'localhost' ||
-    window.location.hostname === '127.0.0.1' ||
-    window.location.hostname.includes('192.168.') ||
-    window.location.hostname.includes('10.')
-  );
-  const baseOrigin = isLocalhost
-    ? 'https://nexo-chat-pi.vercel.app'
-    : (typeof window !== 'undefined' ? window.location.origin : 'https://nexo-chat-pi.vercel.app');
-
-  const qrPairingPayload = `${baseOrigin}/?link_token=${linkToken}`;
+  const baseOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://nexo-chat-pi.vercel.app';
+  const hostHandle = encodeURIComponent(user?.username || '@piyush_dev');
+  const qrPairingPayload = `${baseOrigin}/?pair=${pairId}&host=${hostHandle}`;
 
   const handleCopyLink = () => {
     try {
@@ -198,35 +209,46 @@ export default function ConnectedDevicesModal({ isOpen, onClose, user }) {
   };
 
   const handleLogoutSecondary = async (deviceOrId) => {
-    const dev = typeof deviceOrId === 'string'
-      ? linkedDevices.find((d) => d.id === deviceOrId)
-      : deviceOrId;
+    const dev =
+      typeof deviceOrId === 'string'
+        ? linkedDevices.find((d) => d.id === deviceOrId)
+        : deviceOrId;
     const targetId = dev?.id || deviceOrId;
-    const targetToken = dev?.linkToken || null;
+    const targetPairId = dev?.pairId || dev?.linkToken || null;
 
     const updated = linkedDevices.filter((d) => d.id !== targetId);
     setLinkedDevices(updated);
     try {
       localStorage.setItem('nexo_linked_devices', JSON.stringify(updated));
+      window.dispatchEvent(new CustomEvent('nexo-linked-devices-updated'));
     } catch {}
 
-    // Persist revoke in Supabase linked_devices & broadcast remote logout to linked browser
     try {
-      if (targetToken) {
-        await supabase
-          .from('linked_devices')
-          .update({ status: 'revoked' })
-          .eq('link_token', targetToken);
-      }
-      const revokeChan = supabase.channel('nexo-linked-devices');
-      revokeChan.subscribe((status) => {
+      const syncChan = supabase.channel('nexo-device-sync');
+      syncChan.subscribe((status) => {
         if (status === 'SUBSCRIBED') {
-          revokeChan.send({
+          syncChan.send({
+            type: 'broadcast',
+            event: 'revoke_device',
+            payload: {
+              device_id: targetId,
+              pair_id: targetPairId,
+              revokedAt: new Date().toISOString(),
+            },
+          });
+          setTimeout(() => supabase.removeChannel(syncChan), 1200);
+        }
+      });
+
+      const legacyChan = supabase.channel('nexo-linked-devices');
+      legacyChan.subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          legacyChan.send({
             type: 'broadcast',
             event: 'device-logout',
-            payload: { deviceId: targetId, linkToken: targetToken, revokedAt: new Date().toISOString() },
+            payload: { deviceId: targetId, linkToken: targetPairId },
           });
-          setTimeout(() => supabase.removeChannel(revokeChan), 1500);
+          setTimeout(() => supabase.removeChannel(legacyChan), 1200);
         }
       });
     } catch {}
@@ -237,9 +259,9 @@ export default function ConnectedDevicesModal({ isOpen, onClose, user }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs animate-fadeIn font-sans">
-      <div className="w-full max-w-lg bg-white dark:bg-[#111b21] rounded-2xl shadow-2xl border border-slate-200 dark:border-white/10 flex flex-col max-h-[92vh] overflow-hidden">
+      <div className="w-full max-w-lg bg-white dark:bg-[#111b21] rounded-2xl shadow-2xl border border-[#e9edef] dark:border-[#222e35] flex flex-col max-h-[92vh] overflow-hidden">
         {/* Header */}
-        <div className="h-[60px] px-5 bg-[#f0f2f5] dark:bg-[#202c33] border-b border-[#d1d7db]/80 dark:border-[#2a3942]/80 flex items-center justify-between flex-shrink-0">
+        <div className="h-[60px] px-5 bg-[#f0f2f5] dark:bg-[#202c33] border-b border-[#e9edef] dark:border-[#222e35] flex items-center justify-between flex-shrink-0">
           <div className="flex items-center gap-2">
             {isLinking && (
               <button
@@ -274,11 +296,11 @@ export default function ConnectedDevicesModal({ isOpen, onClose, user }) {
         <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
           {!isLinking ? (
             <>
-              {/* Mobile Preview & Synced Session Illustration */}
-              <div className="flex flex-col items-center justify-center p-4 bg-[#fcf5eb]/60 dark:bg-[#182229]/60 rounded-2xl border border-[#e2d9cd]/80 dark:border-white/5">
-                <div className="w-56 rounded-2xl bg-white dark:bg-[#111b21] border border-slate-300/80 dark:border-white/15 shadow-lg overflow-hidden mb-3">
-                  <div className="px-2.5 py-1.5 bg-[#f0f2f5] dark:bg-[#202c33] flex items-center justify-between border-b border-black/5 dark:border-white/10">
-                    <div className="w-4 h-4 rounded-full bg-gradient-to-tr from-[#0055ff] to-[#d946ef]" />
+              {/* Clean Mobile Preview Card */}
+              <div className="flex flex-col items-center justify-center p-4 bg-[#f0f2f5] dark:bg-[#182229] rounded-2xl border border-[#e9edef] dark:border-[#222e35]">
+                <div className="w-56 rounded-2xl bg-white dark:bg-[#111b21] border border-[#e9edef] dark:border-[#222e35] shadow-md overflow-hidden mb-3">
+                  <div className="px-2.5 py-1.5 bg-[#f0f2f5] dark:bg-[#202c33] flex items-center justify-between border-b border-[#e9edef] dark:border-[#222e35]">
+                    <div className="w-3.5 h-3.5 rounded-full bg-[#00a884]" />
                     <span className="text-[9.5px] font-bold text-[#111b21] dark:text-white">Nexo Mobile Preview</span>
                     <div className="flex gap-1">
                       <span className="w-2 h-2 rounded-full bg-[#8696a0]/50" />
@@ -290,24 +312,24 @@ export default function ConnectedDevicesModal({ isOpen, onClose, user }) {
                       Ask AI or Search
                     </div>
                     <div className="flex gap-1 overflow-hidden">
-                      <span className="px-1.5 py-0.5 rounded-full bg-[#d9fdd3] text-[#00a884] text-[7.5px] font-bold">All</span>
+                      <span className="px-1.5 py-0.5 rounded-full bg-[#d9fdd3] dark:bg-[#005c4b] text-[#008069] dark:text-[#25d366] text-[7.5px] font-bold">All</span>
                       <span className="px-1.5 py-0.5 rounded-full bg-[#f0f2f5] dark:bg-[#202c33] text-[#8696a0] text-[7.5px]">Unread</span>
-                      <span className="px-1.5 py-0.5 rounded-full bg-[#f0f2f5] dark:bg-[#202c33] text-[#8696a0] text-[7.5px]">Favourites</span>
+                      <span className="px-1.5 py-0.5 rounded-full bg-[#f0f2f5] dark:bg-[#202c33] text-[#8696a0] text-[7.5px]">Favorites</span>
                       <span className="px-1.5 py-0.5 rounded-full bg-[#f0f2f5] dark:bg-[#202c33] text-[#8696a0] text-[7.5px]">Groups</span>
                     </div>
                     <div className="flex items-center justify-between px-1 py-0.5">
                       <div className="flex items-center gap-1.5">
-                        <span className="w-4 h-4 rounded-full bg-[#0055ff]/20" />
+                        <span className="w-4 h-4 rounded-full bg-[#00a884]/20" />
                         <span className="text-[8.5px] font-semibold text-[#111b21] dark:text-white">Placement Cell</span>
                       </div>
-                      <span className="text-[7.5px] text-[#00a884] font-bold">9:10 am</span>
+                      <span className="text-[7.5px] text-[#00a884] font-numeric font-bold">9:10 am</span>
                     </div>
                   </div>
-                  <div className="px-2 py-1 bg-[#f0f2f5] dark:bg-[#202c33] border-t border-black/5 dark:border-white/10 flex justify-around text-[7.5px] font-semibold text-[#54656f] dark:text-[#8696a0]">
+                  <div className="px-2 py-1 bg-[#f0f2f5] dark:bg-[#202c33] border-t border-[#e9edef] dark:border-[#222e35] flex justify-around text-[7.5px] font-semibold text-[#54656f] dark:text-[#8696a0]">
                     <span className="text-[#00a884]">Chats</span>
-                    <span>Updates</span>
                     <span>Communities</span>
                     <span>Calls</span>
+                    <span>Hub</span>
                   </div>
                 </div>
 
@@ -315,28 +337,28 @@ export default function ConnectedDevicesModal({ isOpen, onClose, user }) {
                   Use Nexo on Web & Mobile
                 </h4>
                 <p className="text-[12.5px] text-[#667781] dark:text-[#8696a0] text-center max-w-sm mt-0.5">
-                  Realtime end-to-end encrypted device syncing via Supabase Realtime channels.
+                  Realtime end-to-end encrypted device syncing over Supabase Realtime channels.
                 </p>
               </div>
 
               {/* Green "Link a Device" Button */}
               <button
                 onClick={() => setIsLinking(true)}
-                className="w-full py-3 rounded-xl bg-[#00a884] hover:bg-[#008f6f] active:bg-[#007a5f] text-white font-semibold text-[14.5px] shadow-md shadow-[#00a884]/20 flex items-center justify-center gap-2 cursor-pointer transition-all"
+                className="w-full py-3 rounded-xl bg-[#00a884] hover:bg-[#008f6f] active:bg-[#007a5f] text-white font-semibold text-[14.5px] shadow-sm flex items-center justify-center gap-2 cursor-pointer transition-all"
               >
                 <QrCode className="w-4 h-4" />
                 <span>Link a device</span>
               </button>
 
-              {/* Genuine Device Status Sessions */}
+              {/* Device Status List */}
               <div className="space-y-3">
-                <span className="text-[12px] font-bold uppercase tracking-wider text-[#667781] dark:text-[#8696a0] block px-1">
+                <span className="font-numeric text-[12px] font-bold uppercase tracking-wider text-[#667781] dark:text-[#8696a0] block px-1">
                   Device Status ({1 + linkedDevices.length})
                 </span>
 
                 <div className="space-y-2">
                   {/* Current Active Device */}
-                  <div className="p-3.5 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] border border-[#00a884]/30 dark:border-[#00a884]/30 flex items-center justify-between">
+                  <div className="p-3.5 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] border border-[#00a884]/30 flex items-center justify-between">
                     <div className="flex items-center gap-3">
                       <div className="p-2.5 rounded-xl bg-white dark:bg-[#111b21] text-[#00a884]">
                         {currentSession.isMobile ? (
@@ -361,14 +383,14 @@ export default function ConnectedDevicesModal({ isOpen, onClose, user }) {
                     </div>
                   </div>
 
-                  {/* Real Secondary Devices */}
+                  {/* Linked Secondary Mobile Devices */}
                   {linkedDevices.map((dev) => (
                     <div
                       key={dev.id}
-                      className="p-3.5 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] border border-slate-200/70 dark:border-white/5 flex items-center justify-between"
+                      className="p-3.5 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] border border-[#e9edef] dark:border-[#222e35] flex items-center justify-between"
                     >
                       <div className="flex items-center gap-3">
-                        <div className="p-2.5 rounded-xl bg-white dark:bg-[#111b21] text-[#54656f] dark:text-[#aebac1]">
+                        <div className="p-2.5 rounded-xl bg-white dark:bg-[#111b21] text-[#00a884]">
                           {dev.isMobile ? (
                             <Smartphone className="w-5 h-5" />
                           ) : (
@@ -377,17 +399,17 @@ export default function ConnectedDevicesModal({ isOpen, onClose, user }) {
                         </div>
                         <div>
                           <h5 className="text-[14.5px] font-semibold text-[#111b21] dark:text-white">
-                            {dev.os}
+                            {dev.os || 'Mobile Browser • Linked'}
                           </h5>
                           <p className="text-[12px] text-[#667781] dark:text-[#8696a0]">
-                            {dev.location} • {dev.lastActive || 'Active now'}
+                            {dev.location || 'Synced via Realtime QR'} • {dev.lastActive || 'Active now'}
                           </p>
                         </div>
                       </div>
 
                       <button
                         onClick={() => handleLogoutSecondary(dev)}
-                        className="px-2.5 py-1 text-[12px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 rounded-lg cursor-pointer transition-colors"
+                        className="px-2.5 py-1 text-[12px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 rounded-lg cursor-pointer transition-colors"
                         title="Log out session"
                       >
                         Log out
@@ -398,39 +420,53 @@ export default function ConnectedDevicesModal({ isOpen, onClose, user }) {
               </div>
             </>
           ) : (
-            /* Live Realtime Scannable QR Code View (No Simulate button!) */
+            /* Live Dynamic 60-Second Refresh QR Code View */
             <div className="flex flex-col items-center justify-center space-y-4 py-2 animate-fadeIn">
               <div className="text-center max-w-sm">
                 <h4 className="text-[17px] font-bold text-[#111b21] dark:text-white">
-                  Point phone camera at this QR code
+                  Scan with Mobile Phone Camera
                 </h4>
                 <p className="text-[13px] text-[#667781] dark:text-[#8696a0] mt-1">
-                  Once scanned and confirmed on your mobile device, this window will automatically refresh and close.
+                  Opens your Nexo chats cleanly on mobile and syncs messages in real time.
                 </p>
               </div>
 
-              <div className="p-4 bg-white rounded-2xl shadow-lg border border-[#e2d9cd] dark:border-white/10 flex items-center justify-center">
+              <div className="p-4 bg-white rounded-2xl shadow-lg border border-[#e9edef] dark:border-[#222e35] flex items-center justify-center">
                 <QRCodeSVG
                   value={qrPairingPayload}
-                  size={190}
+                  size={196}
                   level="H"
                   includeMargin={false}
                   imageSettings={{
                     src: '/logo.png',
                     x: undefined,
                     y: undefined,
-                    height: 38,
-                    width: 38,
+                    height: 36,
+                    width: 36,
                     excavate: true,
                   }}
                 />
               </div>
 
-              <div className="flex items-center gap-2 pt-2">
+              <div className="flex items-center gap-2 text-[12px] text-[#667781] dark:text-[#8696a0]">
+                <span className="font-numeric font-medium">
+                  Auto-refreshes in {secondsLeft}s
+                </span>
+                <button
+                  type="button"
+                  onClick={generateFreshPairId}
+                  className="inline-flex items-center gap-1 text-[#00a884] font-semibold hover:underline cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Refresh QR</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
                 <button
                   type="button"
                   onClick={handleCopyLink}
-                  className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/20 text-[#111b21] dark:text-white text-[12.5px] font-medium cursor-pointer flex items-center gap-1.5 transition-colors"
+                  className="px-3.5 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] hover:opacity-90 text-[#111b21] dark:text-white text-[12.5px] font-medium cursor-pointer flex items-center gap-1.5 transition-colors"
                 >
                   {copiedLink ? (
                     <>
@@ -458,10 +494,10 @@ export default function ConnectedDevicesModal({ isOpen, onClose, user }) {
         </div>
 
         {/* Footer */}
-        <div className="p-3 bg-[#f0f2f5] dark:bg-[#202c33] border-t border-[#d1d7db]/80 dark:border-[#2a3942]/80 flex justify-end">
+        <div className="p-3 bg-[#f0f2f5] dark:bg-[#202c33] border-t border-[#e9edef] dark:border-[#222e35] flex justify-end">
           <button
             onClick={onClose}
-            className="px-4 py-1.5 rounded-xl bg-slate-200 dark:bg-white/10 hover:bg-slate-300 dark:hover:bg-white/20 text-[13px] font-semibold text-[#111b21] dark:text-white cursor-pointer"
+            className="px-4 py-1.5 rounded-xl bg-white dark:bg-[#111b21] border border-[#e9edef] dark:border-[#222e35] hover:opacity-90 text-[13px] font-semibold text-[#111b21] dark:text-white cursor-pointer"
           >
             Close
           </button>

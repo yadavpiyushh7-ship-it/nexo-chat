@@ -54,7 +54,9 @@ export default function SettingsDrawer({
   onTriggerAppLock,
   bubbleAccent = 'emerald_green',
   chatWallpaper = 'default',
-  onChangeTheme
+  onChangeTheme,
+  themeMode = 'system',
+  onChangeThemeMode
 }) {
   const [currentView, setCurrentView] = useState('main'); // 'main' or page id
   const [subView, setSubView] = useState(null); // for nested screens (e.g. 'security', 'privacy_about')
@@ -1185,6 +1187,35 @@ export default function SettingsDrawer({
         <div className="w-full h-full flex flex-col">
           {renderSubHeader('Appearance & Themes', () => setCurrentView('main'))}
           <div className="flex-1 overflow-y-auto p-5 space-y-6">
+            <div>
+              <h4 className="text-[15px] font-bold text-[#111b21] dark:text-white mb-1">
+                Theme Mode
+              </h4>
+              <p className="text-[12.5px] text-[#667781] dark:text-[#8696a0] mb-3">
+                Choose Light, Dark, or match your device System appearance.
+              </p>
+              <div className="grid grid-cols-3 gap-2 p-1 rounded-2xl bg-[#f0f2f5] dark:bg-[#202c33] border border-[#e9edef] dark:border-[#222e35]">
+                {[
+                  { id: 'light', label: 'Light' },
+                  { id: 'dark', label: 'Dark' },
+                  { id: 'system', label: 'System' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onChangeThemeMode?.(opt.id)}
+                    className={`py-2 px-3 rounded-xl text-[13px] font-semibold cursor-pointer transition-all ${
+                      themeMode === opt.id
+                        ? 'bg-[#00a884] text-white shadow-xs'
+                        : 'text-[#54656f] dark:text-[#aebac1] hover:text-[#111b21] dark:hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div>
               <h4 className="text-[15px] font-bold text-[#111b21] dark:text-white mb-1">
                 Bubble Accent Color

@@ -122,6 +122,7 @@ export default function Sidebar({
               <NexoLogo size={32} />
             </div>
             <div className="hidden md:flex items-center gap-2">
+              <NexoLogo size={28} />
               <h1 className="text-[20px] font-bold text-[#00a884] tracking-tight">
                 Nexo
               </h1>

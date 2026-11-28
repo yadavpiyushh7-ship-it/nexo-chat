@@ -46,8 +46,11 @@ export default function CallModal({ call, currentUser, onEndCall, onSaveCallReco
   const remoteVideoRef = useRef(null);
   const remoteAudioRef = useRef(null);
   const pcRef = useRef(null);
+  const pendingCandidatesRef = useRef([]);
   const localStreamRef = useRef(null);
+  const remoteStreamRef = useRef(null);
   const [localStreamState, setLocalStreamState] = useState(null);
+  const [remoteStreamState, setRemoteStreamState] = useState(null);
   const screenStreamRef = useRef(null);
   const channelRef = useRef(null);
   const deviceMenuRef = useRef(null);
@@ -58,9 +61,38 @@ export default function CallModal({ call, currentUser, onEndCall, onSaveCallReco
       const activeStream = screenStreamRef.current || localStreamState || localStreamRef.current;
       if (node && activeStream && node.srcObject !== activeStream) {
         node.srcObject = activeStream;
+        node.play?.().catch(() => {});
       }
     },
     [localStreamState, isScreenSharing]
+  );
+
+  const attachRemoteVideoRef = useCallback(
+    (node) => {
+      remoteVideoRef.current = node;
+      const stream = remoteStreamState || remoteStreamRef.current;
+      if (node && stream) {
+        if (node.srcObject !== stream) {
+          node.srcObject = stream;
+        }
+        node.play?.().catch(() => {});
+      }
+    },
+    [remoteStreamState]
+  );
+
+  const attachRemoteAudioRef = useCallback(
+    (node) => {
+      remoteAudioRef.current = node;
+      const stream = remoteStreamState || remoteStreamRef.current;
+      if (node && stream) {
+        if (node.srcObject !== stream) {
+          node.srcObject = stream;
+        }
+        node.play?.().catch(() => {});
+      }
+    },
+    [remoteStreamState]
   );
 
   const mediaRecorderRef = useRef(null);
@@ -113,6 +145,17 @@ export default function CallModal({ call, currentUser, onEndCall, onSaveCallReco
       }
     };
 
+    const flushPendingCandidates = async () => {
+      if (!pcRef.current || !pcRef.current.remoteDescription) return;
+      const queue = [...pendingCandidatesRef.current];
+      pendingCandidatesRef.current = [];
+      for (const cand of queue) {
+        try {
+          await pcRef.current.addIceCandidate(new RTCIceCandidate(cand));
+        } catch {}
+      }
+    };
+
     const handleWindowSignal = async (e) => {
       const { kind, payload } = e?.detail || {};
       if (!payload) return;
@@ -123,13 +166,18 @@ export default function CallModal({ call, currentUser, onEndCall, onSaveCallReco
         try {
           if (pcRef.current.signalingState !== 'stable') {
             await pcRef.current.setRemoteDescription(new RTCSessionDescription(payload.answer || payload.answer_sdp));
+            await flushPendingCandidates();
             setConnectionState('connected');
           }
         } catch {}
-      } else if (kind === 'ice-candidate' && payload.candidate && payload.senderId !== currentUser?.id && pcRef.current) {
-        try {
-          await pcRef.current.addIceCandidate(new RTCIceCandidate(payload.candidate));
-        } catch {}
+      } else if (kind === 'ice-candidate' && payload.candidate && payload.senderId !== currentUser?.id) {
+        if (!pcRef.current || !pcRef.current.remoteDescription) {
+          pendingCandidatesRef.current.push(payload.candidate);
+        } else {
+          try {
+            await pcRef.current.addIceCandidate(new RTCIceCandidate(payload.candidate));
+          } catch {}
+        }
       } else if (kind === 'call-ended' && payload.senderId !== currentUser?.id) {
         setConnectionState('ended');
         setTimeout(() => handleHangup(false), 300);
@@ -162,6 +210,7 @@ export default function CallModal({ call, currentUser, onEndCall, onSaveCallReco
 
         if (localVideoRef.current && isVideoCall) {
           localVideoRef.current.srcObject = mediaInfo.stream;
+          localVideoRef.current.play?.().catch(() => {});
         }
 
         // For Bot / Mock Interview / Self Vault local preview
@@ -174,20 +223,50 @@ export default function CallModal({ call, currentUser, onEndCall, onSaveCallReco
           iceServers: [
             { urls: 'stun:stun.l.google.com:19302' },
             { urls: 'stun:stun1.l.google.com:19302' },
+            {
+              urls: 'turn:openrelay.metered.ca:80',
+              username: 'openrelayproject',
+              credential: 'openrelayproject',
+            },
+            {
+              urls: 'turn:openrelay.metered.ca:443',
+              username: 'openrelayproject',
+              credential: 'openrelayproject',
+            },
+            {
+              urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+              username: 'openrelayproject',
+              credential: 'openrelayproject',
+            },
           ],
+          iceCandidatePoolSize: 4,
         });
         pcRef.current = pc;
 
         mediaInfo.stream.getTracks().forEach((track) => pc.addTrack(track, mediaInfo.stream));
 
         pc.ontrack = (event) => {
-          if (remoteVideoRef.current && event.streams[0]) {
-            remoteVideoRef.current.srcObject = event.streams[0];
+          const incomingStream =
+            (event.streams && event.streams[0]) ||
+            (event.track ? new MediaStream([event.track]) : null);
+          if (!incomingStream) return;
+          remoteStreamRef.current = incomingStream;
+          setRemoteStreamState(incomingStream);
+          if (remoteVideoRef.current) {
+            remoteVideoRef.current.srcObject = incomingStream;
+            remoteVideoRef.current.play?.().catch(() => {});
           }
-          if (remoteAudioRef.current && event.streams[0]) {
-            remoteAudioRef.current.srcObject = event.streams[0];
+          if (remoteAudioRef.current) {
+            remoteAudioRef.current.srcObject = incomingStream;
+            remoteAudioRef.current.play?.().catch(() => {});
           }
           setConnectionState('connected');
+        };
+
+        pc.onconnectionstatechange = () => {
+          if (pc.connectionState === 'connected') {
+            setConnectionState('connected');
+          }
         };
 
         pc.onicecandidate = (event) => {
@@ -200,6 +279,7 @@ export default function CallModal({ call, currentUser, onEndCall, onSaveCallReco
         if (call?.isIncoming && incomingOffer) {
           try {
             await pc.setRemoteDescription(new RTCSessionDescription(incomingOffer));
+            await flushPendingCandidates();
             const answer = await pc.createAnswer();
             await pc.setLocalDescription(answer);
             sendSignal('call-answer', { callId, call_id: callId, answer, answer_sdp: answer, senderId: currentUser?.id });
@@ -640,6 +720,7 @@ export default function CallModal({ call, currentUser, onEndCall, onSaveCallReco
         </div>
 
         {/* Center Stage */}
+        <audio ref={attachRemoteAudioRef} autoPlay playsInline className="hidden" />
         <div className="flex-1 flex flex-col items-center justify-center p-5 text-center z-10 relative">
           {(isVideoCall && !isVideoOff) || isScreenSharing ? (
             <div className="relative w-full h-[300px] sm:h-[340px] rounded-2xl overflow-hidden bg-slate-900 border border-white/10 flex items-center justify-center">
@@ -654,7 +735,7 @@ export default function CallModal({ call, currentUser, onEndCall, onSaveCallReco
               ) : (
                 <>
                   <video
-                    ref={remoteVideoRef}
+                    ref={attachRemoteVideoRef}
                     autoPlay
                     playsInline
                     className="w-full h-full object-cover"

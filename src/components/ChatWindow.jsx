@@ -24,11 +24,12 @@ import {
   MapPin,
   Clock,
   Pencil,
-  History,
   X,
   Wand2,
   ShieldAlert,
-  Lock,
+  ShieldCheck,
+  ExternalLink,
+  AlertTriangle,
   Youtube as YoutubeIcon,
   Languages,
   Loader2,
@@ -40,7 +41,7 @@ import Composer from './Composer';
 import AvatarIcon from './AvatarIcon';
 import CodeBlock, { parseMessageSegments, renderFormattedInlineText } from './CodeBlock';
 import AiToneModal from './AiToneModal';
-import SecurityVerifyModal from './SecurityVerifyModal';
+import { analyzeMessageForScam, isTrustedOrSystemChat } from '../lib/scamShield';
 import { getWallpaperClass } from '../lib/themeUtils';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useGoogleAuth, launchInstantGoogleMeet } from '../lib/googleApis';
@@ -168,7 +169,12 @@ export default function ChatWindow({
   onToggleStarMessage,
   chatWallpaper = 'default',
   myPublicJwk = null,
-  onOpenMeetAndMoM
+  onOpenMeetAndMoM,
+  trustedSenderIds = [],
+  blockedSenderIds = [],
+  onTrustSender,
+  onBlockSender,
+  onReportScam
 }) {
   const {
     t,
@@ -182,10 +188,11 @@ export default function ChatWindow({
   const { token: googleToken } = useGoogleAuth();
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [pollVotes, setPollVotes] = useState({});
-  const [showSecurityModal, setShowSecurityModal] = useState(false);
   const [playingChatVideo, setPlayingChatVideo] = useState(null);
   const [translatedMap, setTranslatedMap] = useState({});
   const [translatingMsgId, setTranslatingMsgId] = useState(null);
+  const [expandedScamTooltipId, setExpandedScamTooltipId] = useState(null);
+  const [pendingExternalUrl, setPendingExternalUrl] = useState(null);
   const [lightboxImage, setLightboxImage] = useState(null);
   const [lightboxZoom, setLightboxZoom] = useState(1);
   const [lightboxPan, setLightboxPan] = useState({ x: 0, y: 0 });
@@ -229,10 +236,9 @@ export default function ChatWindow({
     }
   };
 
-  // Edit Sent Message Anytime + Edit History Modal
+  // Edit Sent Message Anytime (Real-Time Sync Without History Popups)
   const [editingMsgId, setEditingMsgId] = useState(null);
   const [editDraft, setEditDraft] = useState('');
-  const [historyModalMsg, setHistoryModalMsg] = useState(null);
 
   // AI Placement Assistant triggered from a specific message/code block
   const [aiMessageContext, setAiMessageContext] = useState(null); // { text, mode }
@@ -287,6 +293,13 @@ export default function ChatWindow({
 
   const wallpaperBgClass = getWallpaperClass(chatWallpaper);
   const displayChat = localizeChat(chat);
+  const isTrustedSender = isTrustedOrSystemChat(chat, trustedSenderIds);
+  const isUnknownSender = Boolean(chat && !isTrustedSender);
+  const isBlockedSender = Boolean(
+    chat &&
+      (blockedSenderIds.includes(chat.id) ||
+        (chat.recipientId && blockedSenderIds.includes(chat.recipientId)))
+  );
 
   if (!displayChat) {
     return (
@@ -336,8 +349,8 @@ export default function ChatWindow({
                 isGroup={chat.isGroup}
                 name={chat.name}
                 avatar={chat.avatar}
-                showOnline={chat.online}
-                online={chat.online}
+                showOnline={!isUnknownSender && chat.online}
+                online={!isUnknownSender && chat.online}
               />
             </div>
 
@@ -364,7 +377,9 @@ export default function ChatWindow({
                 </span>
                 <span className="text-[#667781] dark:text-[#8696a0]">•</span>
                 <span className="text-[#667781] dark:text-[#8696a0] truncate">
-                  {displayChat.isSelfChat
+                  {isUnknownSender
+                    ? 'Unknown sender • Status & email hidden'
+                    : displayChat.isSelfChat
                     ? t('notesAndStudyVault')
                     : focusMode && !displayChat.isPlacementAlert
                     ? t('mutedInStudyMode')
@@ -510,18 +525,48 @@ export default function ChatWindow({
         </div>
       </header>
 
+      {/* Nexo Scam Shield: Unknown Sender Safety Bar */}
+      {isUnknownSender && (
+        <div className="px-3 sm:px-4 py-2 bg-amber-50 dark:bg-[#1f1c14] border-b border-amber-200 dark:border-amber-500/25 flex flex-wrap items-center justify-between gap-2 z-10 flex-shrink-0 select-none">
+          <div className="flex items-center gap-2 min-w-0">
+            <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0" />
+            <span className="text-[12.5px] font-semibold text-[#111b21] dark:text-[#e9edef] truncate">
+              {isBlockedSender
+                ? 'Blocked sender • Messages disabled'
+                : 'Unknown sender • Not in your contacts'}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {!isBlockedSender && (
+              <button
+                type="button"
+                onClick={() => onBlockSender?.(chat)}
+                className="px-2.5 py-1 rounded-full bg-white dark:bg-[#111b21] border border-slate-200 dark:border-white/10 text-[11.5px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+              >
+                Block
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onReportScam?.(chat)}
+              className="px-2.5 py-1 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[11.5px] font-semibold cursor-pointer"
+            >
+              Report Scam
+            </button>
+            <button
+              type="button"
+              onClick={() => onTrustSender?.(chat)}
+              className="px-2.5 py-1 rounded-full bg-[#00a884] hover:bg-[#008f6f] text-white text-[11.5px] font-semibold flex items-center gap-1 cursor-pointer"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Trust Sender</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 2. Message History Area */}
       <div className="flex-1 w-full max-w-full overflow-y-auto overflow-x-hidden px-3 sm:px-6 md:px-8 py-4 space-y-2 pb-20 md:pb-4">
-        <div className="flex justify-center my-2">
-          <button
-            type="button"
-            onClick={() => setShowSecurityModal(true)}
-            className="max-w-md px-3.5 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#182229] border border-[#e9edef] dark:border-[#222e35] text-[11.5px] text-[#54656f] dark:text-[#8696a0] font-medium flex items-center gap-2 hover:opacity-90 cursor-pointer text-center"
-          >
-            <Lock className="w-3.5 h-3.5 flex-shrink-0 text-[#00a884]" />
-            <span>{t('e2eeBanner')}</span>
-          </button>
-        </div>
 
         <div className="flex justify-center my-3 select-none">
           <span className="px-3 py-1 rounded-lg bg-[#f0f2f5] dark:bg-[#182229] border border-[#e9edef] dark:border-[#222e35] text-[12px] font-medium text-[#54656f] dark:text-[#8696a0]">
@@ -594,6 +639,7 @@ export default function ChatWindow({
             const transState = translatedMap[rawMsg.id];
             const activeDisplayText = transState?.showTranslated ? transState.translatedText : localizedRawText;
             const segments = parseMessageSegments(activeDisplayText || '');
+            const scamAnalysis = !isMe && !isDeletedForEveryone ? analyzeMessageForScam(activeDisplayText || '') : { isRisky: false, reasons: [] };
             const fileExt = rawMsg.fileExt || (rawMsg.fileName && rawMsg.fileName.includes('.') ? rawMsg.fileName.split('.').pop().toUpperCase() : null);
 
             return (
@@ -902,6 +948,33 @@ export default function ChatWindow({
                         </div>
                       ) : (
                         <>
+                          {scamAnalysis.isRisky && (
+                            <div className="mb-1.5 rounded-lg bg-rose-500/12 dark:bg-rose-500/20 border border-rose-500/35 px-2.5 py-1.5 text-[11.5px] text-rose-700 dark:text-rose-300 select-none">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold flex items-center gap-1">
+                                  <span>⚠️ Potential Scam / Phishing Alert</span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setExpandedScamTooltipId(expandedScamTooltipId === rawMsg.id ? null : rawMsg.id);
+                                  }}
+                                  className="text-[10.5px] font-semibold underline cursor-pointer flex-shrink-0"
+                                >
+                                  {expandedScamTooltipId === rawMsg.id ? 'Hide' : 'Why?'}
+                                </button>
+                              </div>
+                              {expandedScamTooltipId === rawMsg.id && (
+                                <ul className="mt-1 list-disc list-inside text-[11px] space-y-0.5 text-rose-800 dark:text-rose-200">
+                                  {scamAnalysis.reasons.map((r, rIdx) => (
+                                    <li key={rIdx}>{r}</li>
+                                  ))}
+                                </ul>
+                              )}
+                            </div>
+                          )}
+
                           {activeDisplayText && (
                             <div className="text-[14px] leading-[1.38] break-words space-y-1 select-text cursor-text">
                               {segments.map((seg, idx) =>
@@ -916,7 +989,12 @@ export default function ChatWindow({
                                   />
                                 ) : (
                                   <span key={idx} className="whitespace-pre-wrap">
-                                    {renderFormattedInlineText(seg.content)}
+                                    {renderFormattedInlineText(
+                                      seg.content,
+                                      isUnknownSender && !isMe
+                                        ? (clickedUrl) => setPendingExternalUrl(clickedUrl)
+                                        : null
+                                    )}
                                   </span>
                                 )
                               )}
@@ -960,18 +1038,10 @@ export default function ChatWindow({
                               </button>
                             )}
 
-                            {msg.isEdited && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setHistoryModalMsg(msg);
-                                }}
-                                className="italic underline decoration-dotted hover:opacity-100 cursor-pointer mr-0.5"
-                                title="View edit history"
-                              >
+                            {(rawMsg.isEdited || rawMsg.is_edited) && (
+                              <span className="italic opacity-75 mr-0.5 select-none">
                                 edited
-                              </button>
+                              </span>
                             )}
                             {msg.isStarred && (
                               <span className="inline-flex items-center gap-0.5 font-semibold text-amber-500">
@@ -1131,50 +1201,6 @@ export default function ChatWindow({
         onScheduleMessage={onScheduleMessage}
       />
 
-      {/* Edit History Modal */}
-      {historyModalMsg && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs animate-fadeIn">
-          <div className="w-full max-w-md bg-white dark:bg-[#202c33] rounded-2xl p-5 shadow-2xl border border-slate-200 dark:border-white/10">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-white/10">
-              <div className="flex items-center gap-2">
-                <History className="w-5 h-5 text-[#0055ff]" />
-                <h3 className="text-[16px] font-bold text-[#111b21] dark:text-white">
-                  Message Edit History
-                </h3>
-              </div>
-              <button
-                onClick={() => setHistoryModalMsg(null)}
-                className="p-1 text-[#8696a0] hover:text-[#111b21] dark:hover:text-white cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="mt-4 max-h-72 overflow-y-auto space-y-2.5">
-              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25">
-                <span className="text-[10.5px] font-bold uppercase text-emerald-600 dark:text-emerald-400 block mb-1 font-numeric">
-                  Current Version • {historyModalMsg.time}
-                </span>
-                <p className="text-[13.5px] text-[#111b21] dark:text-white whitespace-pre-wrap">
-                  {historyModalMsg.text}
-                </p>
-              </div>
-
-              {(historyModalMsg.editHistory || []).slice().reverse().map((rev, i) => (
-                <div key={i} className="p-3 rounded-xl bg-[#f0f2f5] dark:bg-[#111b21] border border-black/5 dark:border-white/5">
-                  <span className="text-[10.5px] font-semibold text-[#8696a0] block mb-1">
-                    Previous Version • Edited at {rev.editedAt}
-                  </span>
-                  <p className="text-[13px] text-[#54656f] dark:text-[#aebac1] whitespace-pre-wrap">
-                    {rev.text}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Contextual AI Placement Assistant Modal */}
       {aiMessageContext && (
         <AiToneModal
@@ -1184,13 +1210,50 @@ export default function ChatWindow({
         />
       )}
 
-      {/* 60-Digit Safety Number & E2EE Verification Modal */}
-      <SecurityVerifyModal
-        isOpen={showSecurityModal}
-        onClose={() => setShowSecurityModal(false)}
-        chat={chat}
-        myPublicJwk={myPublicJwk}
-      />
+      {/* Scam Shield External Link Confirmation Modal for Untrusted Senders */}
+      {pendingExternalUrl && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
+          <div className="w-full max-w-md bg-white dark:bg-[#111b21] rounded-2xl p-5 shadow-2xl border border-amber-500/35 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center flex-shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-[16px] font-bold text-[#111b21] dark:text-white">
+                  Verify External Link
+                </h3>
+                <p className="text-[13px] text-[#54656f] dark:text-[#aebac1] mt-1">
+                  This message is from an unknown sender. Verify the domain carefully before opening:
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[12.5px] font-mono text-rose-600 dark:text-rose-400 break-all select-text">
+              {pendingExternalUrl}
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingExternalUrl(null)}
+                className="px-4 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[13px] font-semibold text-[#111b21] dark:text-white hover:opacity-90 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <a
+                href={pendingExternalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setPendingExternalUrl(null)}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[13px] font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <span>Open Link Anyway</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Zoomable Image Lightbox Overlay */}
       {lightboxImage && (

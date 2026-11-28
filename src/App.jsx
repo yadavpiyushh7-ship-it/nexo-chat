@@ -127,6 +127,54 @@ export default function App() {
       return 'default';
     }
   });
+  const [themeMode, setThemeMode] = useState(() => {
+    try {
+      return localStorage.getItem('nexo_theme_mode') || 'system';
+    } catch {
+      return 'system';
+    }
+  });
+
+  const handleChangeThemeMode = useCallback((nextMode) => {
+    const validMode = ['light', 'dark', 'system'].includes(nextMode) ? nextMode : 'system';
+    setThemeMode(validMode);
+    try {
+      localStorage.setItem('nexo_theme_mode', validMode);
+    } catch {}
+  }, []);
+
+  const [trustedSenderIds, setTrustedSenderIds] = useState(() => {
+    try {
+      const saved = localStorage.getItem('nexo_trusted_senders_v1');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [blockedSenderIds, setBlockedSenderIds] = useState(() => {
+    try {
+      const saved = localStorage.getItem('nexo_blocked_senders_v1');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const trustedSenderIdsRef = useRef(trustedSenderIds);
+  const blockedSenderIdsRef = useRef(blockedSenderIds);
+  trustedSenderIdsRef.current = trustedSenderIds;
+  blockedSenderIdsRef.current = blockedSenderIds;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('nexo_trusted_senders_v1', JSON.stringify(trustedSenderIds));
+    } catch {}
+  }, [trustedSenderIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('nexo_blocked_senders_v1', JSON.stringify(blockedSenderIds));
+    } catch {}
+  }, [blockedSenderIds]);
 
   const handleChangeTheme = useCallback((accentId, wallpaperId) => {
     const nextAccent = accentId || 'emerald_green';
@@ -272,65 +320,71 @@ export default function App() {
     setIsSettingsOpen(false);
   };
 
-  // Silent Direct Entry for QR Pairing (?link_token=/?pair=/?pair_session=) & ?connect=<username>
-  // Never renders any legacy login screen or blocking "Device linked!" overlay
+  // Silent Direct Entry for Dynamic QR Pairing (?pair=<pair_id>&host=/?link_token=) & ?connect=<username>
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
-    const token = params.get('link_token') || params.get('pair') || params.get('pair_session');
+    const pairToken = params.get('pair') || params.get('link_token') || params.get('pair_session');
+    const hostHandleParam = params.get('host') || '';
     const connectParam = params.get('connect');
 
-    if (token) {
+    if (pairToken) {
       const ua = navigator.userAgent;
       const isMobile = /Android|iPhone|iPad|iPod/i.test(ua);
-      const devName = isMobile
-        ? (/Android/i.test(ua) ? 'Android (Mobile Browser)' : 'iOS Safari (Mobile)')
-        : 'Web Browser Session';
-
       const myDeviceId = localStorage.getItem('nexo_linked_device_id') || `dev_${Date.now()}`;
       try {
         localStorage.setItem('nexo_linked_device_id', myDeviceId);
-        localStorage.setItem('nexo_linked_session_token', token);
+        localStorage.setItem('nexo_linked_session_token', pairToken);
+        if (hostHandleParam) localStorage.setItem('nexo_linked_host', hostHandleParam);
       } catch {}
 
-      const devInfo = {
-        id: myDeviceId,
-        linkToken: token,
-        ua,
-        os: devName,
-        location: 'Linked via Realtime QR',
-        isMobile,
-        linked_at: new Date().toISOString(),
-      };
-
-      const currUser = userRef.current;
-      supabase
-        .from('linked_devices')
-        .update({
-          status: 'linked',
-          user_id: currUser?.id || null,
-          username: currUser?.username || '@piyush_dev',
-          display_name: currUser?.name || 'Piyush Yadav',
-          device_info: devInfo,
-        })
-        .eq('link_token', token)
-        .then(() => {})
-        .catch(() => {});
-
       try {
-        const pairChan = supabase.channel(`device-link-${token}`);
-        pairChan.subscribe((status) => {
+        const syncChan = supabase.channel('nexo-device-sync');
+        syncChan.subscribe((status) => {
           if (status === 'SUBSCRIBED') {
-            pairChan.send({
+            syncChan.send({
               type: 'broadcast',
-              event: 'device-linked',
-              payload: { user: currUser, linkToken: token, deviceInfo: devInfo },
+              event: 'pair_request',
+              payload: {
+                pair_id: pairToken,
+                linkToken: pairToken,
+                host_username: hostHandleParam,
+                device_id: myDeviceId,
+                device_label: isMobile ? 'Mobile Browser • Linked' : 'Web Browser • Linked',
+                isMobile,
+                linked_at: new Date().toISOString(),
+              },
             });
-            setTimeout(() => supabase.removeChannel(pairChan), 2000);
           }
         });
       } catch {}
 
+      try {
+        const legacyChan = supabase.channel(`device-link-${pairToken}`);
+        legacyChan.subscribe((status) => {
+          if (status === 'SUBSCRIBED') {
+            legacyChan.send({
+              type: 'broadcast',
+              event: 'device-linked',
+              payload: {
+                pair_id: pairToken,
+                linkToken: pairToken,
+                deviceInfo: {
+                  id: myDeviceId,
+                  linkToken: pairToken,
+                  os: 'Mobile Browser • Linked',
+                  location: 'Synced via Realtime QR',
+                  isMobile,
+                },
+              },
+            });
+            setTimeout(() => supabase.removeChannel(legacyChan), 2000);
+          }
+        });
+      } catch {}
+
+      setActiveNavTab('chats');
+      setMobilePane('list');
       window.history.replaceState({}, document.title, window.location.pathname);
     }
 
@@ -389,15 +443,18 @@ export default function App() {
     }
   }, []);
 
-  // Multi-Device Remote Logout Listener (Supabase Realtime linked_devices table & channel)
+  // Real-Time Multi-Device Sync & Remote Logout Listener ("nexo-device-sync")
   useEffect(() => {
     const handleRemoteRevoke = (payload) => {
       const myDeviceId = localStorage.getItem('nexo_linked_device_id');
       const myToken = localStorage.getItem('nexo_linked_session_token');
       if (!myDeviceId && !myToken) return;
 
-      const matchesId = payload?.deviceId && myDeviceId && payload.deviceId === myDeviceId;
+      const matchesId =
+        (payload?.device_id && myDeviceId && payload.device_id === myDeviceId) ||
+        (payload?.deviceId && myDeviceId && payload.deviceId === myDeviceId);
       const matchesToken =
+        (payload?.pair_id && myToken && payload.pair_id === myToken) ||
         (payload?.linkToken && myToken && payload.linkToken === myToken) ||
         (payload?.link_token && myToken && payload.link_token === myToken);
 
@@ -406,29 +463,100 @@ export default function App() {
           localStorage.removeItem('nexo_linked_device_id');
           localStorage.removeItem('nexo_linked_session_token');
           localStorage.removeItem('nexo_linked_devices');
+          localStorage.removeItem('nexo_linked_host');
         } catch {}
         setLoggedOutFromPrimary(true);
         showToast('Logged out from primary device');
       }
     };
 
+    const syncChannel = supabase.channel('nexo-device-sync');
+    syncChannel
+      .on('broadcast', { event: 'pair_request' }, ({ payload }) => {
+        const hostMatch =
+          !payload?.host_username ||
+          normalizeHandle(payload.host_username) === normalizeHandle(userRef.current?.username);
+        const myLinkedToken = localStorage.getItem('nexo_linked_session_token');
+        // Primary Host registers device & responds with live state snapshot
+        if (hostMatch && !myLinkedToken) {
+          const devObj = {
+            id: payload?.device_id || `dev_${Date.now()}`,
+            pairId: payload?.pair_id,
+            linkToken: payload?.pair_id,
+            os: 'Mobile Browser • Linked',
+            isCurrent: false,
+            status: 'Active now',
+            location: 'Synced via Realtime QR',
+            isMobile: true,
+            lastActive: 'Just now',
+          };
+          try {
+            const existing = JSON.parse(localStorage.getItem('nexo_linked_devices') || '[]');
+            const updated = [devObj, ...existing.filter((d) => d.id !== devObj.id)];
+            localStorage.setItem('nexo_linked_devices', JSON.stringify(updated));
+            window.dispatchEvent(new CustomEvent('nexo-linked-devices-updated'));
+          } catch {}
+
+          syncChannel.send({
+            type: 'broadcast',
+            event: 'sync_state',
+            payload: {
+              pair_id: payload?.pair_id,
+              target_device_id: devObj.id,
+              user: userRef.current,
+              chats: chatsRef.current,
+              trustedSenderIds: trustedSenderIdsRef.current,
+              blockedSenderIds: blockedSenderIdsRef.current,
+              syncedAt: new Date().toISOString(),
+            },
+          });
+        }
+      })
+      .on('broadcast', { event: 'sync_state' }, ({ payload }) => {
+        const myPairToken = localStorage.getItem('nexo_linked_session_token');
+        const myDeviceId = localStorage.getItem('nexo_linked_device_id');
+        if (!myPairToken) return;
+        if (
+          payload?.pair_id !== myPairToken &&
+          payload?.target_device_id !== myDeviceId
+        ) {
+          return;
+        }
+        if (payload.user) {
+          setUser((prev) => ({ ...prev, ...payload.user }));
+          try {
+            localStorage.setItem('nexo_user', JSON.stringify(payload.user));
+            localStorage.setItem('nexo_user_profile', JSON.stringify(payload.user));
+            if (payload.user.id) localStorage.setItem('nexo_user_id', payload.user.id);
+          } catch {}
+        }
+        if (Array.isArray(payload.chats) && payload.chats.length > 0) {
+          setChats(payload.chats);
+        }
+        if (Array.isArray(payload.trustedSenderIds)) {
+          setTrustedSenderIds(payload.trustedSenderIds);
+        }
+        if (Array.isArray(payload.blockedSenderIds)) {
+          setBlockedSenderIds(payload.blockedSenderIds);
+        }
+        setActiveNavTab('chats');
+        setMobilePane('list');
+        showToast(`Synced with ${payload.user?.name || 'Host'} (${payload.user?.username || 'Nexo'})`);
+      })
+      .on('broadcast', { event: 'revoke_device' }, ({ payload }) => {
+        handleRemoteRevoke(payload);
+      })
+      .subscribe();
+
     const devChannel = supabase.channel('nexo-linked-devices');
     devChannel
       .on('broadcast', { event: 'device-logout' }, ({ payload }) => {
         handleRemoteRevoke(payload);
       })
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'linked_devices' },
-        (payload) => {
-          if (payload.new?.status === 'revoked') {
-            handleRemoteRevoke(payload.new);
-          }
-        }
-      )
       .subscribe();
 
     return () => {
+      supabase.removeChannel(syncChannel);
       supabase.removeChannel(devChannel);
     };
   }, []);
@@ -514,13 +642,15 @@ export default function App() {
     return () => clearInterval(interval);
   }, []);
 
-  // System Light/Dark Mode Sync + Reapply Custom Bubble Accent Theme
+  // Light / Dark / System Theme Mode Sync + Standard Favicon + Bubble Accent Theme
   useEffect(() => {
     document.title = 'Nexo • B.Tech CSE & Placement Hub';
     const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
-    const applyThemeAndFavicon = (isDark) => {
-      if (isDark) {
+    const applyThemeAndFavicon = (systemDark) => {
+      const shouldBeDark =
+        themeMode === 'dark' || (themeMode === 'system' && systemDark);
+      if (shouldBeDark) {
         document.documentElement.classList.add('dark');
       } else {
         document.documentElement.classList.remove('dark');
@@ -528,7 +658,7 @@ export default function App() {
       applyThemePreferences(bubbleAccent, chatWallpaper);
 
       const faviconLink = document.querySelector("link[rel='icon']");
-      if (faviconLink) {
+      if (faviconLink && !faviconLink.href.endsWith('/logo.png?v=2')) {
         faviconLink.href = '/logo.png?v=2';
       }
     };
@@ -537,7 +667,7 @@ export default function App() {
     const handler = (e) => applyThemeAndFavicon(e.matches);
     mediaQuery.addEventListener('change', handler);
     return () => mediaQuery.removeEventListener('change', handler);
-  }, [bubbleAccent, chatWallpaper]);
+  }, [bubbleAccent, chatWallpaper, themeMode]);
 
   // Shared Incoming Call Handler (Dual-channel: "nexo-global-calls" broadcast + "__NEXO_CALL__:" Postgres INSERT)
   const handleIncomingCallSignal = useCallback((payload) => {
@@ -584,13 +714,42 @@ export default function App() {
     const currentHandleNormalized = normalizeHandle(userRef.current?.username);
     if (!currentUserId) return;
 
-    // 1. Intercept "__NEXO_CALL__:" signaling rows BEFORE treating as chat messages
-    const maybeCallContent = typeof record.content === 'string' ? record.content : '';
-    if (maybeCallContent.startsWith('__NEXO_CALL__:')) {
+    // 1. Intercept "__NEXO_CALL__:", "__NEXO_EDIT__:", and "__NEXO_SYNC__:" control rows BEFORE treating as chat messages
+    const maybeCtrlContent = typeof record.content === 'string' ? record.content : '';
+    if (maybeCtrlContent.startsWith('__NEXO_CALL__:')) {
       if (!isHistoricalSync) {
         try {
-          const parsedCall = JSON.parse(maybeCallContent.slice('__NEXO_CALL__:'.length));
+          const parsedCall = JSON.parse(maybeCtrlContent.slice('__NEXO_CALL__:'.length));
           handleIncomingCallSignal(parsedCall);
+        } catch {}
+      }
+      return;
+    }
+
+    if (maybeCtrlContent.startsWith('__NEXO_EDIT__:')) {
+      try {
+        const parsedEdit = JSON.parse(maybeCtrlContent.slice('__NEXO_EDIT__:'.length));
+        if (parsedEdit?.target_id && typeof parsedEdit.text === 'string') {
+          setChats((prev) =>
+            prev.map((c) => ({
+              ...c,
+              messages: c.messages.map((m) =>
+                m.id === parsedEdit.target_id
+                  ? { ...m, text: parsedEdit.text, content: parsedEdit.text, isEdited: true }
+                  : m
+              ),
+            }))
+          );
+        }
+      } catch {}
+      return;
+    }
+
+    if (maybeCtrlContent.startsWith('__NEXO_SYNC__:')) {
+      if (!isHistoricalSync) {
+        try {
+          const parsedSync = JSON.parse(maybeCtrlContent.slice('__NEXO_SYNC__:'.length));
+          window.dispatchEvent(new CustomEvent('nexo-device-sync-msg', { detail: parsedSync }));
         } catch {}
       }
       return;
@@ -604,6 +763,13 @@ export default function App() {
 
     const contactId = isIncomingForMe ? record.sender_id : record.receiver_id;
     if (!contactId) return;
+    if (
+      isIncomingForMe &&
+      (blockedSenderIdsRef.current.includes(contactId) ||
+        (record.sender_username && blockedSenderIdsRef.current.includes(`@${normalizeHandle(record.sender_username)}`)))
+    ) {
+      return;
+    }
     const isCurrentlyOpen = activeChatIdRef.current === contactId;
 
     // 2. Check for "__NEXO_IMG__:" image envelope first in content/text
@@ -861,8 +1027,33 @@ export default function App() {
         }
         handleIncomingMessageRecord(newRow);
       })
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, (payload) => {
+        const updatedRow = payload.new;
+        if (!updatedRow?.id) return;
+        const nextText = updatedRow.content || updatedRow.text || '';
+        if (!nextText || nextText.startsWith('__NEXO_') || nextText.startsWith('{')) return;
+        setChats((prev) =>
+          prev.map((c) => ({
+            ...c,
+            messages: c.messages.map((m) =>
+              m.id === updatedRow.id ? { ...m, text: nextText, content: nextText, isEdited: true } : m
+            ),
+          }))
+        );
+      })
       .on('broadcast', { event: 'new-message' }, ({ payload }) => {
         handleIncomingMessageRecord(payload);
+      })
+      .on('broadcast', { event: 'edit_message' }, ({ payload }) => {
+        if (!payload?.id || typeof payload.text !== 'string') return;
+        setChats((prev) =>
+          prev.map((c) => ({
+            ...c,
+            messages: c.messages.map((m) =>
+              m.id === payload.id ? { ...m, text: payload.text, content: payload.text, isEdited: true } : m
+            ),
+          }))
+        );
       })
       .on('broadcast', { event: 'call-offer' }, ({ payload }) => {
         handleIncomingCallSignal(payload);
@@ -890,6 +1081,17 @@ export default function App() {
     nexoDbChannel
       .on('broadcast', { event: 'new-message' }, ({ payload }) => {
         handleIncomingMessageRecord(payload);
+      })
+      .on('broadcast', { event: 'edit_message' }, ({ payload }) => {
+        if (!payload?.id || typeof payload.text !== 'string') return;
+        setChats((prev) =>
+          prev.map((c) => ({
+            ...c,
+            messages: c.messages.map((m) =>
+              m.id === payload.id ? { ...m, text: payload.text, content: payload.text, isEdited: true } : m
+            ),
+          }))
+        );
       })
       .on('broadcast', { event: 'peer-connect' }, ({ payload }) => {
         if (!payload || payload.peerId === userRef.current?.id) return;
@@ -1316,29 +1518,18 @@ export default function App() {
     showToast(`Call recording downloaded & saved to ${userRef.current?.name || 'Piyush Yadav'} (You)!`);
   };
 
-  // Edit Sent Message Anytime (No 15-Minute Limit) + Edit History
-  const handleEditMessage = (chatId, messageId, newText) => {
-    const editedAtTime = new Date().toLocaleTimeString([], {
-      hour: 'numeric',
-      minute: '2-digit',
-      hour12: true,
-    }).toLowerCase();
-
+  // Real-Time Cross-Device Message Editing (Zero Edit History Stored)
+  const handleEditMessage = async (chatId, messageId, newText) => {
     setChats((prev) =>
       prev.map((c) => {
         if (c.id !== chatId) return c;
         return {
           ...c,
-          messages: c.messages.map((m) => {
-            if (m.id !== messageId) return m;
-            const prevHistory = m.editHistory || [];
-            return {
-              ...m,
-              text: newText,
-              isEdited: true,
-              editHistory: [...prevHistory, { text: m.text, editedAt: editedAtTime }],
-            };
-          }),
+          messages: c.messages.map((m) =>
+            m.id === messageId
+              ? { ...m, text: newText, content: newText, isEdited: true }
+              : m
+          ),
         };
       })
     );
@@ -1348,7 +1539,87 @@ export default function App() {
       prev.map((b) => (b.id === messageId ? { ...b, text: newText } : b))
     );
 
-    showToast('Message edited (Edit history saved)');
+    const targetChat = chatsRef.current.find((c) => c.id === chatId);
+    const recipientId = targetChat?.recipientId || targetChat?.id || null;
+
+    const editPayload = {
+      id: messageId,
+      chat_id: chatId,
+      recipient_id: recipientId,
+      sender_id: userRef.current?.id || null,
+      text: newText,
+    };
+
+    try {
+      nexoDbChannelRef.current?.send({
+        type: 'broadcast',
+        event: 'edit_message',
+        payload: editPayload,
+      });
+      realtimeChannelRef.current?.send({
+        type: 'broadcast',
+        event: 'edit_message',
+        payload: editPayload,
+      });
+    } catch {}
+
+    if (isValidUUID(userRef.current?.id) && isValidUUID(recipientId) && !targetChat?.isSelfChat) {
+      try {
+        const { error } = await supabase
+          .from('messages')
+          .update({ content: newText, is_edited: true })
+          .eq('id', messageId);
+        if (error) {
+          await supabase.from('messages').update({ content: newText }).eq('id', messageId);
+        }
+      } catch {}
+
+      try {
+        await supabase.from('messages').insert({
+          id: `edit_${messageId}_${Date.now()}`,
+          sender_id: userRef.current.id,
+          receiver_id: recipientId,
+          content: `__NEXO_EDIT__:${JSON.stringify({ target_id: messageId, text: newText })}`,
+          status: 'sent',
+        });
+      } catch {}
+    }
+
+    showToast('Message updated across devices');
+  };
+
+  // Nexo Scam Shield Actions
+  const handleTrustSender = (targetChat) => {
+    if (!targetChat) return;
+    const keys = [targetChat.id, targetChat.recipientId, targetChat.handle ? `@${normalizeHandle(targetChat.handle)}` : null].filter(Boolean);
+    setTrustedSenderIds((prev) => Array.from(new Set([...prev, ...keys])));
+    setBlockedSenderIds((prev) => prev.filter((id) => !keys.includes(id)));
+    setChats((prev) => prev.map((c) => (c.id === targetChat.id ? { ...c, isTrusted: true } : c)));
+    showToast(`${targetChat.name} marked as Trusted Contact`);
+  };
+
+  const handleBlockSender = (targetChat) => {
+    if (!targetChat) return;
+    const keys = [targetChat.id, targetChat.recipientId, targetChat.handle ? `@${normalizeHandle(targetChat.handle)}` : null].filter(Boolean);
+    setBlockedSenderIds((prev) => Array.from(new Set([...prev, ...keys])));
+    setTrustedSenderIds((prev) => prev.filter((id) => !keys.includes(id)));
+    showToast(`Blocked ${targetChat.name}`);
+  };
+
+  const handleReportScam = async (targetChat) => {
+    handleBlockSender(targetChat);
+    if (isValidUUID(userRef.current?.id)) {
+      try {
+        await supabase.from('messages').insert({
+          id: `scam_rpt_${Date.now()}`,
+          sender_id: userRef.current.id,
+          receiver_id: userRef.current.id,
+          content: `__NEXO_SCAM_REPORT__:${JSON.stringify({ reported_chat: targetChat?.id, handle: targetChat?.handle, at: new Date().toISOString() })}`,
+          status: 'sent',
+        });
+      } catch {}
+    }
+    showToast(`Reported & blocked ${targetChat?.name || 'sender'} with Nexo Scam Shield`);
   };
 
   // Message Deletion
@@ -1723,6 +1994,8 @@ export default function App() {
               bubbleAccent={bubbleAccent}
               chatWallpaper={chatWallpaper}
               onChangeTheme={handleChangeTheme}
+              themeMode={themeMode}
+              onChangeThemeMode={handleChangeThemeMode}
             />
           </div>
           <div className="hidden md:flex flex-1 h-full items-center justify-center bg-white dark:bg-[#0b141a] p-8 text-center text-[#8696a0]">
@@ -1867,6 +2140,11 @@ export default function App() {
               chatWallpaper={chatWallpaper}
               myPublicJwk={myKeys?.publicJwk || null}
               onOpenMeetAndMoM={() => openHubTab('workspace', 'meet')}
+              trustedSenderIds={trustedSenderIds}
+              blockedSenderIds={blockedSenderIds}
+              onTrustSender={handleTrustSender}
+              onBlockSender={handleBlockSender}
+              onReportScam={handleReportScam}
             />
           </div>
 
@@ -1880,6 +2158,8 @@ export default function App() {
               bubbleAccent={bubbleAccent}
               chatWallpaper={chatWallpaper}
               onChangeTheme={handleChangeTheme}
+              themeMode={themeMode}
+              onChangeThemeMode={handleChangeThemeMode}
             />
           )}
         </div>
@@ -1930,6 +2210,9 @@ export default function App() {
         isOpen={isConnectedDevicesOpen}
         onClose={() => setIsConnectedDevicesOpen(false)}
         user={user}
+        chats={chats}
+        trustedSenderIds={trustedSenderIds}
+        blockedSenderIds={blockedSenderIds}
       />
 
       <DeleteMessageModal

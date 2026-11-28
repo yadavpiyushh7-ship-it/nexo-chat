@@ -112,9 +112,9 @@ export function parseMessageSegments(text) {
 /**
  * Renders WhatsApp-style inline rich text: *bold*, _italic_, ~strikethrough~, `inline code`
  */
-export function renderFormattedInlineText(text) {
+export function renderFormattedInlineText(text, onExternalLinkClick = null) {
   if (!text) return null;
-  const pattern = /(\*[^*\n]+\*|_[^_\n]+_|~[^~\n]+~|`[^`\n]+`)/g;
+  const pattern = /(\*[^*\n]+\*|_[^_\n]+_|~[^~\n]+~|`[^`\n]+`|https?:\/\/[^\s<>"{}|\\^`[\]]+|upi:\/\/[^\s<>"{}|\\^`[\]]+)/g;
   const parts = [];
   let lastIdx = 0;
   let match;
@@ -125,22 +125,43 @@ export function renderFormattedInlineText(text) {
       parts.push(<React.Fragment key={`t_${key++}`}>{text.slice(lastIdx, match.index)}</React.Fragment>);
     }
     const token = match[0];
-    const inner = token.slice(1, -1);
-    if (token.startsWith('*')) {
-      parts.push(<strong key={`b_${key++}`} className="font-bold">{inner}</strong>);
-    } else if (token.startsWith('_')) {
-      parts.push(<em key={`i_${key++}`} className="italic">{inner}</em>);
-    } else if (token.startsWith('~')) {
-      parts.push(<del key={`s_${key++}`} className="line-through opacity-80">{inner}</del>);
-    } else if (token.startsWith('`')) {
+    if (/^(https?:\/\/|upi:\/\/)/i.test(token)) {
       parts.push(
-        <code
-          key={`c_${key++}`}
-          className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/15 font-mono text-[12.5px]"
+        <a
+          key={`u_${key++}`}
+          href={token}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => {
+            if (onExternalLinkClick) {
+              e.preventDefault();
+              e.stopPropagation();
+              onExternalLinkClick(token);
+            }
+          }}
+          className="underline text-[#027eb5] dark:text-sky-400 hover:opacity-80 break-all cursor-pointer"
         >
-          {inner}
-        </code>
+          {token}
+        </a>
       );
+    } else {
+      const inner = token.slice(1, -1);
+      if (token.startsWith('*')) {
+        parts.push(<strong key={`b_${key++}`} className="font-bold">{inner}</strong>);
+      } else if (token.startsWith('_')) {
+        parts.push(<em key={`i_${key++}`} className="italic">{inner}</em>);
+      } else if (token.startsWith('~')) {
+        parts.push(<del key={`s_${key++}`} className="line-through opacity-80">{inner}</del>);
+      } else if (token.startsWith('`')) {
+        parts.push(
+          <code
+            key={`c_${key++}`}
+            className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/15 font-mono text-[12.5px]"
+          >
+            {inner}
+          </code>
+        );
+      }
     }
     lastIdx = pattern.lastIndex;
   }
