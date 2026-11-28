@@ -339,24 +339,42 @@ export default function App() {
       } catch {}
 
       try {
+        const pairPayload = {
+          event: 'pair_request',
+          pair_id: pairToken,
+          linkToken: pairToken,
+          host_username: hostHandleParam,
+          device_id: myDeviceId,
+          device_label: isMobile ? 'Mobile Browser • Linked' : 'Web Browser • Linked',
+          isMobile,
+          linked_at: new Date().toISOString(),
+        };
+
         const syncChan = supabase.channel('nexo-device-sync');
         syncChan.subscribe((status) => {
           if (status === 'SUBSCRIBED') {
             syncChan.send({
               type: 'broadcast',
               event: 'pair_request',
-              payload: {
-                pair_id: pairToken,
-                linkToken: pairToken,
-                host_username: hostHandleParam,
-                device_id: myDeviceId,
-                device_label: isMobile ? 'Mobile Browser • Linked' : 'Web Browser • Linked',
-                isMobile,
-                linked_at: new Date().toISOString(),
-              },
+              payload: pairPayload,
             });
           }
         });
+
+        const scannerId = userRef.current?.id;
+        if (isValidUUID(scannerId)) {
+          supabase
+            .from('messages')
+            .insert({
+              id: `sync_req_${Date.now()}`,
+              sender_id: scannerId,
+              receiver_id: scannerId,
+              content: `__NEXO_SYNC__:${JSON.stringify(pairPayload)}`,
+              status: 'sent',
+            })
+            .then(() => {})
+            .catch(() => {});
+        }
       } catch {}
 
       try {
@@ -548,6 +566,31 @@ export default function App() {
       })
       .subscribe();
 
+    const handleWindowSyncFallback = (e) => {
+      const detail = e?.detail;
+      if (!detail) return;
+      if (detail.event === 'sync_state') {
+        const myPairToken = localStorage.getItem('nexo_linked_session_token');
+        const myDeviceId = localStorage.getItem('nexo_linked_device_id');
+        if (!myPairToken) return;
+        if (detail.pair_id !== myPairToken && detail.target_device_id !== myDeviceId) return;
+        if (detail.user) {
+          setUser((prev) => ({ ...prev, ...detail.user }));
+          try {
+            localStorage.setItem('nexo_user', JSON.stringify(detail.user));
+            localStorage.setItem('nexo_user_profile', JSON.stringify(detail.user));
+            if (detail.user.id) localStorage.setItem('nexo_user_id', detail.user.id);
+          } catch {}
+        }
+        if (Array.isArray(detail.chats) && detail.chats.length > 0) setChats(detail.chats);
+        setActiveNavTab('chats');
+        setMobilePane('list');
+      } else if (detail.event === 'revoke_device') {
+        handleRemoteRevoke(detail);
+      }
+    };
+    window.addEventListener('nexo-device-sync-msg', handleWindowSyncFallback);
+
     const devChannel = supabase.channel('nexo-linked-devices');
     devChannel
       .on('broadcast', { event: 'device-logout' }, ({ payload }) => {
@@ -556,6 +599,7 @@ export default function App() {
       .subscribe();
 
     return () => {
+      window.removeEventListener('nexo-device-sync-msg', handleWindowSyncFallback);
       supabase.removeChannel(syncChannel);
       supabase.removeChannel(devChannel);
     };

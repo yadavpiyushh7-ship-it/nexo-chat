@@ -1,9 +1,22 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Laptop, Smartphone, X, CheckCircle2, ArrowLeft, QrCode, Copy, Check, RefreshCw } from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react';
+import QRCode from 'qrcode';
 import { supabase } from '../lib/supabase';
 
 const QR_TTL_SECONDS = 60;
+
+const createSafePairId = () => {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+  } catch {}
+  return `pair_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+};
+
+const isValidUUID = (str) =>
+  typeof str === 'string' &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
 
 export default function ConnectedDevicesModal({
   isOpen,
@@ -13,27 +26,26 @@ export default function ConnectedDevicesModal({
   trustedSenderIds = [],
   blockedSenderIds = [],
 }) {
+  const currentUser = user || {};
+  const safeChats = Array.isArray(chats) ? chats : [];
+  const safeHostUsername = currentUser?.username || 'piyush';
+
   const [isLinking, setIsLinking] = useState(false);
   const [successToast, setSuccessToast] = useState('');
   const [linkedDevices, setLinkedDevices] = useState([]);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [pairId, setPairId] = useState(() =>
-    typeof crypto !== 'undefined' && crypto.randomUUID
-      ? crypto.randomUUID()
-      : `pair_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
-  );
+  const [pairId, setPairId] = useState(createSafePairId);
   const [secondsLeft, setSecondsLeft] = useState(QR_TTL_SECONDS);
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [qrFallbackSvgUri, setQrFallbackSvgUri] = useState('');
 
-  const userRef = useRef(user);
-  const chatsRef = useRef(chats);
-  userRef.current = user;
-  chatsRef.current = chats;
+  const userRef = useRef(currentUser);
+  const chatsRef = useRef(safeChats);
+  userRef.current = currentUser;
+  chatsRef.current = safeChats;
 
   const generateFreshPairId = useCallback(() => {
-    const nextId =
-      typeof crypto !== 'undefined' && crypto.randomUUID
-        ? crypto.randomUUID()
-        : `pair_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const nextId = createSafePairId();
     setPairId(nextId);
     setSecondsLeft(QR_TTL_SECONDS);
     return nextId;
@@ -66,12 +78,64 @@ export default function ConnectedDevicesModal({
 
   const currentSession = getCurrentSession();
 
-  // Sync linked devices list when modal opens or host App updates storage
+  const baseOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://nexo-chat-pi.vercel.app';
+  const pairUrl = `${baseOrigin}/?pair=${pairId}&host=${encodeURIComponent(safeHostUsername)}`;
+
+  // Generate QR PNG data URL cleanly via `qrcode` package (with SVG fallback)
+  useEffect(() => {
+    if (!isOpen || !isLinking) return;
+    let cancelled = false;
+
+    const buildQr = async () => {
+      try {
+        const dataUrl = await QRCode.toDataURL(pairUrl, {
+          width: 220,
+          margin: 2,
+          color: { dark: '#111B21', light: '#FFFFFF' },
+        });
+        if (!cancelled) {
+          setQrDataUrl(dataUrl);
+          setQrFallbackSvgUri('');
+        }
+      } catch (err) {
+        console.warn('QRCode.toDataURL failed, generating SVG fallback:', err);
+        try {
+          const svgStr = await QRCode.toString(pairUrl, {
+            type: 'svg',
+            width: 220,
+            margin: 2,
+            color: { dark: '#111B21', light: '#FFFFFF' },
+          });
+          if (!cancelled) {
+            setQrDataUrl('');
+            setQrFallbackSvgUri(`data:image/svg+xml;utf8,${encodeURIComponent(svgStr)}`);
+          }
+        } catch {
+          if (!cancelled) {
+            const minimalSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 220" width="220" height="220"><rect width="220" height="220" fill="#FFFFFF"/><rect x="18" y="18" width="52" height="52" fill="none" stroke="#111B21" stroke-width="8"/><rect x="34" y="34" width="20" height="20" fill="#111B21"/><rect x="150" y="18" width="52" height="52" fill="none" stroke="#111B21" stroke-width="8"/><rect x="166" y="34" width="20" height="20" fill="#111B21"/><rect x="18" y="150" width="52" height="52" fill="none" stroke="#111B21" stroke-width="8"/><rect x="34" y="166" width="20" height="20" fill="#111B21"/><text x="110" y="122" font-family="sans-serif" font-size="13" font-weight="bold" text-anchor="middle" fill="#111B21">Use Copy Link</text></svg>`;
+            setQrDataUrl('');
+            setQrFallbackSvgUri(`data:image/svg+xml;utf8,${encodeURIComponent(minimalSvg)}`);
+          }
+        }
+      }
+    };
+
+    buildQr();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, isLinking, pairUrl]);
+
+  // Load linked devices from localStorage & sync events
   useEffect(() => {
     const loadStored = () => {
       try {
         const stored = localStorage.getItem('nexo_linked_devices');
-        setLinkedDevices(stored ? JSON.parse(stored) : []);
+        const parsed = stored ? JSON.parse(stored) : [];
+        setLinkedDevices(Array.isArray(parsed) ? parsed : []);
       } catch {
         setLinkedDevices([]);
       }
@@ -79,6 +143,13 @@ export default function ConnectedDevicesModal({
     loadStored();
     window.addEventListener('nexo-linked-devices-updated', loadStored);
     return () => window.removeEventListener('nexo-linked-devices-updated', loadStored);
+  }, [isOpen]);
+
+  // Reset linking mode when modal closes
+  useEffect(() => {
+    if (!isOpen) {
+      setIsLinking(false);
+    }
   }, [isOpen]);
 
   // 60-second dynamic QR auto-refresh countdown while linking view is open
@@ -89,11 +160,7 @@ export default function ConnectedDevicesModal({
     const timer = setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
-          const next =
-            typeof crypto !== 'undefined' && crypto.randomUUID
-              ? crypto.randomUUID()
-              : `pair_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-          setPairId(next);
+          setPairId(createSafePairId());
           return QR_TTL_SECONDS;
         }
         return prev - 1;
@@ -134,22 +201,40 @@ export default function ConnectedDevicesModal({
         return updated;
       });
 
-      // Push initial state snapshot to scanner over "nexo-device-sync"
+      const syncSnapshot = {
+        event: 'sync_state',
+        pair_id: pairId,
+        target_device_id: devInfo.id,
+        user: userRef.current,
+        chats: chatsRef.current,
+        trustedSenderIds,
+        blockedSenderIds,
+        syncedAt: new Date().toISOString(),
+      };
+
       try {
         syncChannel.send({
           type: 'broadcast',
           event: 'sync_state',
-          payload: {
-            pair_id: pairId,
-            target_device_id: devInfo.id,
-            user: userRef.current,
-            chats: chatsRef.current,
-            trustedSenderIds,
-            blockedSenderIds,
-            syncedAt: new Date().toISOString(),
-          },
+          payload: syncSnapshot,
         });
       } catch {}
+
+      if (isValidUUID(userRef.current?.id)) {
+        try {
+          supabase
+            .from('messages')
+            .insert({
+              id: `sync_state_${Date.now()}`,
+              sender_id: userRef.current.id,
+              receiver_id: userRef.current.id,
+              content: `__NEXO_SYNC__:${JSON.stringify(syncSnapshot)}`,
+              status: 'sent',
+            })
+            .then(() => {})
+            .catch(() => {});
+        } catch {}
+      }
 
       setIsLinking(false);
       setSuccessToast('Mobile Browser • Linked and synced in real time.');
@@ -194,14 +279,10 @@ export default function ConnectedDevicesModal({
 
   if (!isOpen) return null;
 
-  const baseOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://nexo-chat-pi.vercel.app';
-  const hostHandle = encodeURIComponent(user?.username || '@piyush_dev');
-  const qrPairingPayload = `${baseOrigin}/?pair=${pairId}&host=${hostHandle}`;
-
   const handleCopyLink = () => {
     try {
       if (navigator.clipboard) {
-        navigator.clipboard.writeText(qrPairingPayload);
+        navigator.clipboard.writeText(pairUrl);
         setCopiedLink(true);
         setTimeout(() => setCopiedLink(false), 2500);
       }
@@ -251,11 +332,31 @@ export default function ConnectedDevicesModal({
           setTimeout(() => supabase.removeChannel(legacyChan), 1200);
         }
       });
+
+      if (isValidUUID(userRef.current?.id)) {
+        supabase
+          .from('messages')
+          .insert({
+            id: `sync_revoke_${Date.now()}`,
+            sender_id: userRef.current.id,
+            receiver_id: userRef.current.id,
+            content: `__NEXO_SYNC__:${JSON.stringify({
+              event: 'revoke_device',
+              device_id: targetId,
+              pair_id: targetPairId,
+            })}`,
+            status: 'sent',
+          })
+          .then(() => {})
+          .catch(() => {});
+      }
     } catch {}
 
     setSuccessToast('Remote device logged out & session revoked');
     setTimeout(() => setSuccessToast(''), 3000);
   };
+
+  const activeQrSrc = qrDataUrl || qrFallbackSvgUri;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs animate-fadeIn font-sans">
@@ -265,6 +366,7 @@ export default function ConnectedDevicesModal({
           <div className="flex items-center gap-2">
             {isLinking && (
               <button
+                type="button"
                 onClick={() => setIsLinking(false)}
                 className="p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#54656f] dark:text-[#aebac1] cursor-pointer mr-1"
                 title="Back to devices list"
@@ -277,6 +379,7 @@ export default function ConnectedDevicesModal({
             </h3>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#54656f] dark:text-[#aebac1] cursor-pointer"
           >
@@ -343,6 +446,7 @@ export default function ConnectedDevicesModal({
 
               {/* Green "Link a Device" Button */}
               <button
+                type="button"
                 onClick={() => setIsLinking(true)}
                 className="w-full py-3 rounded-xl bg-[#00a884] hover:bg-[#008f6f] active:bg-[#007a5f] text-white font-semibold text-[14.5px] shadow-sm flex items-center justify-center gap-2 cursor-pointer transition-all"
               >
@@ -408,6 +512,7 @@ export default function ConnectedDevicesModal({
                       </div>
 
                       <button
+                        type="button"
                         onClick={() => handleLogoutSecondary(dev)}
                         className="px-2.5 py-1 text-[12px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 rounded-lg cursor-pointer transition-colors"
                         title="Log out session"
@@ -420,7 +525,7 @@ export default function ConnectedDevicesModal({
               </div>
             </>
           ) : (
-            /* Live Dynamic 60-Second Refresh QR Code View */
+            /* Live Dynamic 60-Second Refresh QR Code View (Standard <img> Base64 PNG + SVG fallback) */
             <div className="flex flex-col items-center justify-center space-y-4 py-2 animate-fadeIn">
               <div className="text-center max-w-sm">
                 <h4 className="text-[17px] font-bold text-[#111b21] dark:text-white">
@@ -431,21 +536,20 @@ export default function ConnectedDevicesModal({
                 </p>
               </div>
 
-              <div className="p-4 bg-white rounded-2xl shadow-lg border border-[#e9edef] dark:border-[#222e35] flex items-center justify-center">
-                <QRCodeSVG
-                  value={qrPairingPayload}
-                  size={196}
-                  level="H"
-                  includeMargin={false}
-                  imageSettings={{
-                    src: '/logo.png',
-                    x: undefined,
-                    y: undefined,
-                    height: 36,
-                    width: 36,
-                    excavate: true,
-                  }}
-                />
+              <div className="p-4 bg-white rounded-2xl shadow-lg border border-[#e9edef] dark:border-[#222e35] flex items-center justify-center min-w-[252px] min-h-[252px]">
+                {activeQrSrc ? (
+                  <img
+                    src={activeQrSrc}
+                    alt="Pair Device QR"
+                    width={220}
+                    height={220}
+                    className="w-[220px] h-[220px] rounded-lg object-contain select-none"
+                  />
+                ) : (
+                  <div className="w-[220px] h-[220px] flex items-center justify-center text-[13px] text-[#667781]">
+                    Generating QR...
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center gap-2 text-[12px] text-[#667781] dark:text-[#8696a0]">
@@ -496,6 +600,7 @@ export default function ConnectedDevicesModal({
         {/* Footer */}
         <div className="p-3 bg-[#f0f2f5] dark:bg-[#202c33] border-t border-[#e9edef] dark:border-[#222e35] flex justify-end">
           <button
+            type="button"
             onClick={onClose}
             className="px-4 py-1.5 rounded-xl bg-white dark:bg-[#111b21] border border-[#e9edef] dark:border-[#222e35] hover:opacity-90 text-[13px] font-semibold text-[#111b21] dark:text-white cursor-pointer"
           >

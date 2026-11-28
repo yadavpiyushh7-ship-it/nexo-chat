@@ -38,7 +38,7 @@ import {
   X,
   User
 } from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react';
+import QRCode from 'qrcode';
 import AvatarIcon from './AvatarIcon';
 import AvatarStudio from './AvatarStudio';
 import { supabase } from '../lib/supabase';
@@ -71,7 +71,22 @@ export default function SettingsDrawer({
   const [editMood, setEditMood] = useState(mood);
   const [editAvatar, setEditAvatar] = useState(user?.avatar || null);
   const [profileSuccessToast, setProfileSuccessToast] = useState('');
+  const [contactQrDataUrl, setContactQrDataUrl] = useState('');
   const profileFileInputRef = useRef(null);
+
+  useEffect(() => {
+    if (currentView !== 'qr') return;
+    let cancelled = false;
+    const qrTarget = `${typeof window !== 'undefined' ? window.location.origin : 'https://nexo.chat'}/?contact=${encodeURIComponent(user?.username || '@piyush_dev')}`;
+    QRCode.toDataURL(qrTarget, { width: 190, margin: 2, color: { dark: '#111B21', light: '#FFFFFF' } })
+      .then((url) => {
+        if (!cancelled) setContactQrDataUrl(url);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [currentView, user?.username]);
 
   // Sync edits when user prop changes
   useEffect(() => {
@@ -584,17 +599,19 @@ export default function SettingsDrawer({
               <h4 className="text-[17px] font-bold text-[#111b21]">{user?.name || 'Piyush Yadav'}</h4>
               <p className="text-[12.5px] text-[#00a884] font-semibold mb-4">{user?.username || '@piyush_dev'}</p>
 
-              <QRCodeSVG
-                value={`${typeof window !== 'undefined' ? window.location.origin : 'https://nexo.chat'}/?contact=${encodeURIComponent(user?.username || '@piyush_dev')}`}
-                size={190}
-                level="H"
-                imageSettings={{
-                  src: '/logo.png',
-                  height: 38,
-                  width: 38,
-                  excavate: true
-                }}
-              />
+              {contactQrDataUrl ? (
+                <img
+                  src={contactQrDataUrl}
+                  alt="My Contact QR Code"
+                  width={190}
+                  height={190}
+                  className="w-[190px] h-[190px] rounded-lg object-contain"
+                />
+              ) : (
+                <div className="w-[190px] h-[190px] flex items-center justify-center text-xs text-[#667781]">
+                  Generating QR...
+                </div>
+              )}
             </div>
             <p className="text-[13px] text-[#667781] dark:text-[#8696a0] max-w-xs">
               Your QR code is private. When scanned, contacts can add you directly on Nexo.
