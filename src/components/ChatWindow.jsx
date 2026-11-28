@@ -141,6 +141,19 @@ function AudioPlayerBubble({ src, duration }) {
   );
 }
 
+function decodeTextFromDataUrl(dataUrl) {
+  try {
+    const idx = String(dataUrl || '').indexOf(',');
+    if (idx === -1) return '';
+    const binary = atob(dataUrl.slice(idx + 1));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes.slice(0, 120000));
+  } catch {
+    return '';
+  }
+}
+
 function getExtBadgeColor(ext) {
   const e = (ext || '').toUpperCase();
   if (e === 'CPP' || e === 'C' || e === 'H') return 'bg-sky-600';
@@ -148,8 +161,44 @@ function getExtBadgeColor(ext) {
   if (e === 'JS' || e === 'TS') return 'bg-yellow-500';
   if (e === 'SQL') return 'bg-indigo-600';
   if (e === 'PDF') return 'bg-rose-600';
+  if (e === 'DOC' || e === 'DOCX') return 'bg-blue-600';
   if (e === 'ZIP' || e === 'RAR') return 'bg-emerald-600';
+  if (e === 'MP4' || e === 'WEBM') return 'bg-purple-600';
+  if (e === 'MP3' || e === 'WAV') return 'bg-orange-500';
   return 'bg-[#7f66ff]';
+}
+
+function triggerFileDownload(src, fileName = 'download') {
+  if (!src || src === '#') return;
+  try {
+    if (src.startsWith('data:')) {
+      const [header, base64] = src.split(',');
+      const mimeMatch = header.match(/data:([^;]+);/);
+      const mime = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
+      const binary = atob(base64 || '');
+      const len = binary.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
+      const blob = new Blob([bytes], { type: mime });
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = src;
+    a.download = fileName;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  } catch {}
 }
 
 export default function ChatWindow({
@@ -194,6 +243,7 @@ export default function ChatWindow({
   const [expandedScamTooltipId, setExpandedScamTooltipId] = useState(null);
   const [pendingExternalUrl, setPendingExternalUrl] = useState(null);
   const [lightboxImage, setLightboxImage] = useState(null);
+  const [previewFileViewer, setPreviewFileViewer] = useState(null);
   const [lightboxZoom, setLightboxZoom] = useState(1);
   const [lightboxPan, setLightboxPan] = useState({ x: 0, y: 0 });
   const [isLightboxDragging, setIsLightboxDragging] = useState(false);
@@ -201,7 +251,10 @@ export default function ChatWindow({
 
   useEffect(() => {
     const handleEsc = (e) => {
-      if (e.key === 'Escape') setLightboxImage(null);
+      if (e.key === 'Escape') {
+        setLightboxImage(null);
+        setPreviewFileViewer(null);
+      }
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
@@ -325,7 +378,20 @@ export default function ChatWindow({
   }
 
   return (
-    <main className={`flex-1 w-full max-w-full h-full flex flex-col relative transition-colors overflow-hidden overflow-x-hidden ${wallpaperBgClass}`}>
+    <main
+      onDragOver={(e) => {
+        e.preventDefault();
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        if (e.dataTransfer?.files?.length) {
+          window.dispatchEvent(
+            new CustomEvent('nexo-drop-files', { detail: { files: Array.from(e.dataTransfer.files) } })
+          );
+        }
+      }}
+      className={`flex-1 w-full max-w-full h-full flex flex-col relative transition-colors overflow-hidden overflow-x-hidden ${wallpaperBgClass}`}
+    >
       {/* 1. Header */}
       <header className="h-[60px] px-3 sm:px-4 bg-white dark:bg-[#111b21] border-b border-[#e9edef] dark:border-[#222e35] flex items-center justify-between z-10 flex-shrink-0 select-none">
         <div className="flex items-center gap-2 min-w-0">
@@ -641,6 +707,7 @@ export default function ChatWindow({
             const segments = parseMessageSegments(activeDisplayText || '');
             const scamAnalysis = !isMe && !isDeletedForEveryone ? analyzeMessageForScam(activeDisplayText || '') : { isRisky: false, reasons: [] };
             const fileExt = rawMsg.fileExt || (rawMsg.fileName && rawMsg.fileName.includes('.') ? rawMsg.fileName.split('.').pop().toUpperCase() : null);
+            const hasImageOnly = Boolean(rawMsg.image && !activeDisplayText && !transState && !isEditing);
 
             return (
               <div
@@ -657,9 +724,13 @@ export default function ChatWindow({
                   </div>
                 )}
 
-                {/* Compact Message Bubble (fit-content, max-w 80vw mobile / 62% desktop, 8px 12px padding) */}
+                {/* Compact Message Bubble (Thin p-[3px] frame for images like WhatsApp, 8px 12px for text) */}
                 <div
-                  className={`relative w-fit max-w-[80vw] sm:max-w-[78%] md:max-w-[62%] min-w-0 break-words px-[12px] py-[8px] select-text cursor-text transition-all duration-150 ${
+                  className={`relative w-fit max-w-[80vw] sm:max-w-[78%] md:max-w-[62%] min-w-0 break-words select-text cursor-text transition-all duration-150 ${
+                    rawMsg.image && !isEditing && !isDeletedForEveryone
+                      ? 'p-[3px]'
+                      : 'px-[12px] py-[8px]'
+                  } ${
                     isDeletedForEveryone
                       ? 'bg-[#f0f2f5] dark:bg-[#182229] text-[#8696a0] rounded-2xl border border-dashed border-[#e9edef] dark:border-[#222e35]'
                       : isMe
@@ -673,7 +744,7 @@ export default function ChatWindow({
                 >
                   {/* Sender Avatar + Name Badge inside Incoming / Group Bubbles */}
                   {!isMe && (chat.isGroup || rawMsg.senderName || chat.avatar || rawMsg.senderAvatar) && !isDeletedForEveryone && (
-                    <div className="flex items-center gap-1.5 mb-1 leading-tight">
+                    <div className={`flex items-center gap-1.5 mb-1 leading-tight ${rawMsg.image ? 'px-2 pt-1.5' : ''}`}>
                       <AvatarIcon
                         size="xs"
                         name={rawMsg.senderName || displayChat.name}
@@ -695,38 +766,43 @@ export default function ChatWindow({
                     </div>
                   ) : (
                     <>
-                      {/* Optional Full-Resolution / HD Image with Zoomable Lightbox */}
+                      {/* Thin WhatsApp-Style Image Card (Zero filename/size bar; overlaid timestamp pill when pure image) */}
                       {rawMsg.image && (
-                        <div className="mb-1.5">
-                          <div
-                            onClick={() => {
-                              setLightboxImage({
-                                src: rawMsg.image,
-                                fileName: rawMsg.fileName || 'Nexo_Image.jpg',
-                                isHd: Boolean(rawMsg.is_hd),
-                              });
-                              setLightboxZoom(1);
-                              setLightboxPan({ x: 0, y: 0 });
-                            }}
-                            className="relative group/img cursor-zoom-in overflow-hidden rounded-xl"
-                          >
-                            <img
-                              src={rawMsg.image}
-                              alt="Attachment"
-                              className="rounded-xl max-h-72 w-full object-cover transition-transform duration-200 group-hover/img:scale-[1.01]"
-                            />
-                            {rawMsg.is_hd && (
-                              <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/70 text-[#00a884] border border-[#00a884]/60 text-[10px] font-bold tracking-wider backdrop-blur-xs">
-                                HD
-                              </span>
-                            )}
-                          </div>
-                          {(rawMsg.fileName || rawMsg.fileSize) && (
-                            <div className="mt-1 flex items-center justify-between text-[11px] opacity-80 px-0.5">
-                              <span className="truncate font-medium">{rawMsg.fileName || (rawMsg.is_hd ? 'HD Image' : 'Image')}</span>
-                              {rawMsg.fileSize && (
-                                <span className="font-numeric ml-2 flex-shrink-0">
-                                  {fileExt ? `${fileExt} • ` : ''}{rawMsg.fileSize}
+                        <div
+                          onClick={() => {
+                            setLightboxImage({
+                              src: rawMsg.image,
+                              fileName: rawMsg.fileName || 'Nexo_Image.jpg',
+                              isHd: Boolean(rawMsg.is_hd),
+                            });
+                            setLightboxZoom(1);
+                            setLightboxPan({ x: 0, y: 0 });
+                          }}
+                          className="relative group/img cursor-zoom-in overflow-hidden rounded-[13px]"
+                        >
+                          <img
+                            src={rawMsg.image}
+                            alt={activeDisplayText || 'Shared photo'}
+                            className="rounded-[13px] max-h-80 w-full object-cover transition-transform duration-200 group-hover/img:scale-[1.01]"
+                          />
+                          {rawMsg.is_hd && (
+                            <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/65 text-[#00a884] border border-[#00a884]/60 text-[10px] font-bold tracking-wider backdrop-blur-xs">
+                              HD
+                            </span>
+                          )}
+                          {hasImageOnly && (
+                            <div className="absolute bottom-2 right-2 bg-black/45 backdrop-blur-xs text-white px-2 py-0.5 rounded-full text-[11px] flex items-center gap-1 select-none pointer-events-none">
+                              {(rawMsg.isEdited || rawMsg.is_edited) && (
+                                <span className="italic opacity-90">edited</span>
+                              )}
+                              <span className="font-numeric">{rawMsg.time}</span>
+                              {isMe && !chat.isSelfChat && (
+                                <span>
+                                  {rawMsg.read ? (
+                                    <CheckCheck className="w-[14px] h-[14px] text-[#53bdeb] inline" />
+                                  ) : (
+                                    <Check className="w-[14px] h-[14px] text-white/90 inline" />
+                                  )}
                                 </span>
                               )}
                             </div>
@@ -745,40 +821,101 @@ export default function ChatWindow({
                         </div>
                       )}
 
-                      {/* Uncompressed Document / Code Attachment Card */}
-                      {!rawMsg.image && !(rawMsg.mediaType === 'audio' || rawMsg.audio_url) && (rawMsg.attachment || rawMsg.mediaType === 'document' || rawMsg.fileName) && (
-                        <div className="mb-2 p-2.5 rounded-xl bg-black/5 dark:bg-white/10 border border-black/5 dark:border-white/10 flex items-center justify-between gap-3 max-w-sm">
+                      {/* Inline Playable Video Attachment (.mp4 / .webm / video/*) — clickable for fullscreen viewer */}
+                      {!rawMsg.image && (rawMsg.mediaType === 'video' || String(rawMsg.mimeType || '').startsWith('video/') || /\.(MP4|WEBM|MOV|MKV)$/i.test(rawMsg.fileExt || '')) && (rawMsg.attachment || rawMsg.mediaUrl) && (
+                        <div className="mb-1.5 overflow-hidden rounded-[13px] bg-black max-w-sm">
+                          <video
+                            controls
+                            playsInline
+                            src={rawMsg.attachment || rawMsg.mediaUrl}
+                            className="max-h-72 w-full object-contain rounded-[13px]"
+                          />
+                          <div className="px-2.5 py-1.5 bg-black/70 text-white flex items-center justify-between gap-2 text-[11.5px]">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewFileViewer({
+                                  kind: 'video',
+                                  src: rawMsg.attachment || rawMsg.mediaUrl,
+                                  fileName: rawMsg.fileName || 'Video.mp4',
+                                  fileExt: fileExt || 'MP4',
+                                  fileSize: rawMsg.fileSize || '',
+                                })
+                              }
+                              className="truncate font-medium hover:underline cursor-pointer text-left"
+                            >
+                              {rawMsg.fileName || 'Video Clip'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => triggerFileDownload(rawMsg.attachment || rawMsg.mediaUrl, rawMsg.fileName || 'video.mp4')}
+                              className="inline-flex items-center gap-1 text-[#25d366] font-semibold cursor-pointer flex-shrink-0"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>Save</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Non-Image Document Attachment Card (Clickable to open In-Chat File Preview Viewer) */}
+                      {!rawMsg.image &&
+                        rawMsg.mediaType !== 'audio' &&
+                        !rawMsg.audio_url &&
+                        rawMsg.mediaType !== 'video' &&
+                        !String(rawMsg.mimeType || '').startsWith('video/') &&
+                        !/\.(MP4|WEBM|MOV|MKV|MP3|WAV|OGG)$/i.test(rawMsg.fileExt || '') &&
+                        (rawMsg.attachment || rawMsg.mediaUrl || rawMsg.mediaType === 'document' || rawMsg.fileName) && (
+                        <div
+                          onClick={() => {
+                            const src = rawMsg.attachment || rawMsg.mediaUrl;
+                            if (!src) return;
+                            const extUpper = String(fileExt || '').toUpperCase();
+                            const isPdf = rawMsg.mimeType === 'application/pdf' || extUpper === 'PDF';
+                            const isText = ['TXT', 'MD', 'CSV', 'JSON', 'CPP', 'C', 'H', 'PY', 'JS', 'JSX', 'TS', 'TSX', 'HTML', 'CSS', 'SQL', 'JAVA'].includes(extUpper);
+                            setPreviewFileViewer({
+                              kind: isPdf ? 'pdf' : isText ? 'text' : 'document',
+                              src,
+                              fileName: rawMsg.fileName || 'Attachment',
+                              fileExt: extUpper || 'FILE',
+                              fileSize: rawMsg.fileSize || '',
+                              previewText: isText ? decodeTextFromDataUrl(src) : '',
+                            });
+                          }}
+                          className="mb-2 p-2.5 rounded-xl bg-black/5 dark:bg-white/10 border border-black/5 dark:border-white/10 flex items-center justify-between gap-3 max-w-sm cursor-pointer hover:bg-black/10 dark:hover:bg-white/15 transition-colors"
+                        >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <div className={`px-2 py-1.5 min-w-[38px] rounded-xl ${getExtBadgeColor(fileExt)} text-white flex items-center justify-center flex-shrink-0 shadow-xs text-[10.5px] font-bold tracking-wider`}>
                               {fileExt || <FileText className="w-4 h-4" />}
                             </div>
                             <div className="min-w-0 text-left">
                               <span className="text-[13px] font-semibold block truncate">
-                                {msg.fileName || 'Attachment'}
+                                {rawMsg.fileName || 'Attachment'}
                               </span>
-                              {msg.fileSize && (
-                                <span className="text-[11px] opacity-75 font-mono block">
-                                  {msg.fileSize} • Uncompressed
-                                </span>
-                              )}
+                              <span className="text-[11px] opacity-75 font-numeric block">
+                                {rawMsg.fileSize || 'File'}{fileExt ? ` • ${fileExt}` : ''}
+                              </span>
                             </div>
                           </div>
-                          <a
-                            href={msg.attachment || msg.mediaUrl || '#'}
-                            download={msg.fileName || 'download'}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              triggerFileDownload(rawMsg.attachment || rawMsg.mediaUrl, rawMsg.fileName || 'download');
+                            }}
                             className="p-1.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 flex-shrink-0 cursor-pointer"
-                            title="Download uncompressed file"
+                            title="Download file"
                           >
                             <Download className="w-4 h-4" />
-                          </a>
+                          </button>
                         </div>
                       )}
 
-                      {/* Real Audio Player */}
-                      {(msg.mediaType === 'audio' || Boolean(msg.audio_url) || (msg.text && msg.text.startsWith('🎙️'))) && (
+                      {/* Real Audio Player (.mp3 / .wav / Voice Notes) */}
+                      {(rawMsg.mediaType === 'audio' || Boolean(rawMsg.audio_url) || /\.(MP3|WAV|OGG|M4A|WEBM)$/i.test(rawMsg.fileExt || '') && !rawMsg.mediaType?.includes('video') || (rawMsg.text && rawMsg.text.startsWith('🎙️'))) && (
                         <AudioPlayerBubble
-                          src={msg.audio_url || msg.mediaUrl || msg.attachment}
-                          duration={msg.audio_duration || msg.duration}
+                          src={rawMsg.audio_url || rawMsg.mediaUrl || rawMsg.attachment}
+                          duration={rawMsg.audio_duration || rawMsg.duration}
                         />
                       )}
 
@@ -976,7 +1113,7 @@ export default function ChatWindow({
                           )}
 
                           {activeDisplayText && (
-                            <div className="text-[14px] leading-[1.38] break-words space-y-1 select-text cursor-text">
+                            <div className={`text-[14px] leading-[1.38] break-words space-y-1 select-text cursor-text ${rawMsg.image ? 'px-2 pt-1' : ''}`}>
                               {segments.map((seg, idx) =>
                                 seg.type === 'code' ? (
                                   <CodeBlock
@@ -1001,8 +1138,9 @@ export default function ChatWindow({
                             </div>
                           )}
 
-                          {/* Translation Tag + Compact Bottom-Right Metadata (Translate icon + Timestamp + Blue Double-Tick) */}
-                          <div className="flex items-center justify-end gap-1.5 text-[10.5px] opacity-80 select-none mt-1 flex-wrap">
+                          {/* Translation Tag + Compact Bottom-Right Metadata (Hidden when pure image uses overlaid pill) */}
+                          {!hasImageOnly && (
+                          <div className={`flex items-center justify-end gap-1.5 text-[10.5px] opacity-85 select-none mt-1 flex-wrap ${rawMsg.image ? 'px-2 pb-1' : ''}`}>
                             {transState && (
                               <button
                                 type="button"
@@ -1055,13 +1193,14 @@ export default function ChatWindow({
                             {isMe && !chat.isSelfChat && (
                               <span>
                                 {msg.read ? (
-                                  <CheckCheck className="w-[14px] h-[14px] text-[#53bdeb] inline" />
+                                  <CheckCheck className="w-[14px] h-[14px] inline" style={{ color: 'var(--outgoing-tick-color, #53bdeb)' }} />
                                 ) : (
-                                  <Check className="w-[14px] h-[14px] opacity-70 inline" />
+                                  <Check className="w-[14px] h-[14px] opacity-75 inline" />
                                 )}
                               </span>
                             )}
                           </div>
+                          )}
                         </>
                       )}
                     </>
@@ -1251,6 +1390,89 @@ export default function ChatWindow({
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Full-Screen In-Chat File Preview Viewer (Video, PDF, Text/Code, Documents) */}
+      {previewFileViewer && (
+        <div
+          className="fixed inset-0 z-50 bg-black/95 flex flex-col animate-fadeIn"
+          onClick={() => setPreviewFileViewer(null)}
+        >
+          <div
+            className="px-4 py-3 flex items-center justify-between bg-black/80 border-b border-white/10 text-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${getExtBadgeColor(previewFileViewer.fileExt)}`}>
+                {previewFileViewer.fileExt}
+              </span>
+              <span className="text-[14px] font-semibold truncate">{previewFileViewer.fileName}</span>
+              {previewFileViewer.fileSize && (
+                <span className="text-[12px] text-slate-400 font-numeric flex-shrink-0">
+                  {previewFileViewer.fileSize}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => triggerFileDownload(previewFileViewer.src, previewFileViewer.fileName)}
+                className="px-3 py-1.5 rounded-full bg-[#00a884] hover:bg-[#008f6f] text-white text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>Download</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewFileViewer(null)}
+                className="p-2 rounded-full hover:bg-white/15 cursor-pointer"
+                title="Close"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+
+          <div
+            className="flex-1 flex items-center justify-center p-4 overflow-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {previewFileViewer.kind === 'video' ? (
+              <video
+                controls
+                autoPlay
+                playsInline
+                src={previewFileViewer.src}
+                className="max-h-[82vh] max-w-full rounded-xl bg-black"
+              />
+            ) : previewFileViewer.kind === 'pdf' ? (
+              <iframe
+                src={previewFileViewer.src}
+                title={previewFileViewer.fileName}
+                className="w-full max-w-4xl h-[82vh] rounded-xl bg-white border-0"
+              />
+            ) : previewFileViewer.kind === 'text' ? (
+              <pre className="w-full max-w-4xl max-h-[82vh] p-5 rounded-xl bg-[#0d1117] text-slate-200 font-mono text-[13px] overflow-auto whitespace-pre-wrap break-words border border-white/10 select-text">
+                {previewFileViewer.previewText || 'File ready to download.'}
+              </pre>
+            ) : (
+              <div className="p-8 rounded-2xl bg-[#111b21] border border-white/10 text-center space-y-4 max-w-sm">
+                <div className={`w-16 h-16 rounded-2xl ${getExtBadgeColor(previewFileViewer.fileExt)} text-white font-bold text-[16px] flex items-center justify-center mx-auto`}>
+                  {previewFileViewer.fileExt}
+                </div>
+                <h4 className="text-[16px] font-bold text-white break-words">{previewFileViewer.fileName}</h4>
+                <button
+                  type="button"
+                  onClick={() => triggerFileDownload(previewFileViewer.src, previewFileViewer.fileName)}
+                  className="px-5 py-2.5 rounded-full bg-[#00a884] hover:bg-[#008f6f] text-white text-[13.5px] font-semibold inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Download File</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

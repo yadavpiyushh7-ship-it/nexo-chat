@@ -26,7 +26,6 @@ import {
   Lock
 } from 'lucide-react';
 import AvatarIcon from './AvatarIcon';
-import NexoLogo from './NexoLogo';
 import CameraCaptureModal from './CameraCaptureModal';
 import { useLanguage } from '../contexts/LanguageContext';
 
@@ -42,6 +41,7 @@ export default function Sidebar({
   activeChatId,
   onSelectChat,
   onNewChat,
+  onNewGroup,
   onArchiveChat,
   onUnarchiveChat,
   onPinChat,
@@ -117,16 +117,10 @@ export default function Sidebar({
             </h2>
           </div>
         ) : (
-          <div className="flex items-center gap-2">
-            <div className="flex md:hidden items-center">
-              <NexoLogo size={32} />
-            </div>
-            <div className="hidden md:flex items-center gap-2">
-              <NexoLogo size={28} />
-              <h1 className="text-[20px] font-bold text-[#00a884] tracking-tight">
-                Nexo
-              </h1>
-            </div>
+          <div className="flex items-center">
+            <h1 className="bg-gradient-to-r from-[#2563EB] via-[#6D28D9] to-[#C026D3] bg-clip-text text-transparent font-extrabold tracking-tight text-[22px] leading-none">
+              Nexo
+            </h1>
           </div>
         )}
 
@@ -191,8 +185,19 @@ export default function Sidebar({
                   }}
                   className="w-full px-4 py-2.5 flex items-center gap-3 text-[#111b21] dark:text-[#e9edef] hover:bg-[#f0f2f5] dark:hover:bg-[#111b21] text-left cursor-pointer"
                 >
-                  <Users className="w-4 h-4 text-[#0055ff]" />
+                  <SquarePen className="w-4 h-4 text-[#0055ff]" />
                   <span>{t('newChatTitle')}</span>
+                </button>
+
+                <button
+                  onClick={() => {
+                    onNewGroup?.();
+                    setHeaderMenuOpen(false);
+                  }}
+                  className="w-full px-4 py-2.5 flex items-center gap-3 text-[#111b21] dark:text-[#e9edef] hover:bg-[#f0f2f5] dark:hover:bg-[#111b21] text-left cursor-pointer"
+                >
+                  <Users className="w-4 h-4 text-[#00a884]" />
+                  <span>New Group</span>
                 </button>
 
                 <button
@@ -215,17 +220,6 @@ export default function Sidebar({
                 >
                   <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
                   <span>{t('resourceVault')}</span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    onOpenScheduledQueue();
-                    setHeaderMenuOpen(false);
-                  }}
-                  className="w-full px-4 py-2.5 flex items-center gap-3 text-[#111b21] dark:text-[#e9edef] hover:bg-[#f0f2f5] dark:hover:bg-[#111b21] text-left cursor-pointer"
-                >
-                  <Clock className="w-4 h-4 text-[#0055ff]" />
-                  <span>{t('scheduled')} ({scheduledCount})</span>
                 </button>
 
                 <button
@@ -283,7 +277,7 @@ export default function Sidebar({
         </div>
       </div>
 
-      {/* 3. Smart Strip */}
+      {/* 3. Resource Vault Pill (Scheduled pill removed for clean minimal bar) */}
       {!viewingArchived && (
         <div className="px-3 py-2 border-b border-[#e9edef] dark:border-[#222e35] flex items-center gap-2 bg-white dark:bg-[#111b21]">
           {focusMode ? (
@@ -300,20 +294,12 @@ export default function Sidebar({
           ) : (
             <button
               onClick={onOpenStarredMessages}
-              className="flex-1 py-1.5 px-3 rounded-full text-[12px] font-medium bg-[#f0f2f5] dark:bg-[#202c33] hover:bg-[#e9edef] dark:hover:bg-[#2a3942] text-[#54656f] dark:text-[#aebac1] flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full py-1.5 px-3 rounded-full text-[12px] font-medium bg-[#f0f2f5] dark:bg-[#202c33] hover:bg-[#e9edef] dark:hover:bg-[#2a3942] text-[#54656f] dark:text-[#aebac1] flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
               <span>{t('resourceVault')}</span>
             </button>
           )}
-
-          <button
-            onClick={onOpenScheduledQueue}
-            className="py-1.5 px-3 rounded-full text-[12px] font-medium bg-[#f0f2f5] dark:bg-[#202c33] hover:bg-[#e9edef] dark:hover:bg-[#2a3942] text-[#54656f] dark:text-[#aebac1] flex items-center gap-1.5 cursor-pointer"
-          >
-            <Clock className="w-3.5 h-3.5 text-[#00a884]" />
-            <span>{t('scheduled')}: <strong className="font-numeric text-[#00a884]">{scheduledCount}</strong></span>
-          </button>
         </div>
       )}
 

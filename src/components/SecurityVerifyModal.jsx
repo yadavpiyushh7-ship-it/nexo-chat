@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { ShieldCheck, Lock, X, CheckCircle2, Copy, Check } from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react';
+import { generateQrDataUrl } from '../utils/qrGenerator';
 import { computeSafetyNumber } from '../lib/e2ee';
 
 export default function SecurityVerifyModal({ isOpen, onClose, chat, myPublicJwk }) {
@@ -71,10 +71,12 @@ export default function SecurityVerifyModal({ isOpen, onClose, chat, myPublicJwk
           {/* QR Fingerprint */}
           <div className="flex justify-center">
             <div className="p-4 rounded-2xl bg-white shadow-md border border-slate-200 inline-flex flex-col items-center">
-              <QRCodeSVG
-                value={`nexo-e2ee://verify?peer=${encodeURIComponent(chat.handle || chat.id)}&fp=${safetyData.raw.slice(0, 32)}`}
-                size={164}
-                level="M"
+              <img
+                src={generateQrDataUrl(`nexo-e2ee://verify?peer=${encodeURIComponent(chat.handle || chat.id)}&fp=${safetyData.raw.slice(0, 32)}`, { width: 164 })}
+                alt="Verify Security QR"
+                width={164}
+                height={164}
+                className="w-[164px] h-[164px] rounded-lg object-contain"
               />
             </div>
           </div>

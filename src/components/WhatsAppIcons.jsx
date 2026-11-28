@@ -39,16 +39,29 @@ export function UpdatesIcon({ className = "w-6 h-6", active = false }) {
   );
 }
 
-export function CommunitiesIcon({ className = "w-6 h-6", active = false }) {
+export function CommunitiesTabIcon({ className = "w-[22px] h-[22px]", active = false }) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className}>
-      <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-      <circle cx="9" cy="7" r="4" />
-      <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
-      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    <svg viewBox="0 0 24 24" className={className} fill="none">
+      {/* Left person */}
+      <circle cx="5.2" cy="8.5" r="2.3" fill="currentColor" />
+      <path d="M1.8 16.8C1.8 14.3 3.3 12.7 5.4 12.7C6.1 12.7 6.7 12.9 7.2 13.2C6.4 14.2 6 15.5 6 16.8H1.8Z" fill="currentColor" />
+      {/* Right person */}
+      <circle cx="18.8" cy="8.5" r="2.3" fill="currentColor" />
+      <path d="M22.2 16.8C22.2 14.3 20.7 12.7 18.6 12.7C17.9 12.7 17.3 12.9 16.8 13.2C17.6 14.2 18 15.5 18 16.8H22.2Z" fill="currentColor" />
+      {/* Center person (hollow head ring + hollow arched torso) */}
+      <circle cx="12" cy="7.2" r="2.6" stroke="currentColor" strokeWidth="2.1" fill={active ? "currentColor" : "none"} />
+      <path
+        d="M7.6 16.8C7.6 14.1 9.5 12.3 12 12.3C14.5 12.3 16.4 14.1 16.4 16.8H7.6Z"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        strokeLinejoin="round"
+        fill={active ? "currentColor" : "none"}
+      />
     </svg>
   );
 }
+
+export const CommunitiesIcon = CommunitiesTabIcon;
 
 export function CallsIcon({ className = "w-[21px] h-[21px]", active = false }) {
   return (

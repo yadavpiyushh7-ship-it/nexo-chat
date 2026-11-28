@@ -38,7 +38,7 @@ import {
   X,
   User
 } from 'lucide-react';
-import QRCode from 'qrcode';
+import { generateQrDataUrl } from '../utils/qrGenerator';
 import AvatarIcon from './AvatarIcon';
 import AvatarStudio from './AvatarStudio';
 import { supabase } from '../lib/supabase';
@@ -76,16 +76,10 @@ export default function SettingsDrawer({
 
   useEffect(() => {
     if (currentView !== 'qr') return;
-    let cancelled = false;
-    const qrTarget = `${typeof window !== 'undefined' ? window.location.origin : 'https://nexo.chat'}/?contact=${encodeURIComponent(user?.username || '@piyush_dev')}`;
-    QRCode.toDataURL(qrTarget, { width: 190, margin: 2, color: { dark: '#111B21', light: '#FFFFFF' } })
-      .then((url) => {
-        if (!cancelled) setContactQrDataUrl(url);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
+    try {
+      const qrTarget = `${typeof window !== 'undefined' ? window.location.origin : 'https://nexo.chat'}/?contact=${encodeURIComponent(user?.username || '@piyush_dev')}`;
+      setContactQrDataUrl(generateQrDataUrl(qrTarget, { width: 190, darkColor: '#111B21', lightColor: '#FFFFFF' }));
+    } catch {}
   }, [currentView, user?.username]);
 
   // Sync edits when user prop changes
@@ -1255,7 +1249,7 @@ export default function SettingsDrawer({
                   >
                     <span
                       className="w-5 h-5 rounded-full flex-shrink-0 shadow-xs"
-                      style={{ backgroundColor: item.swatch }}
+                      style={{ background: item.swatch }}
                     />
                     <span className="text-[12.5px] font-semibold text-[#111b21] dark:text-white truncate">
                       {item.label}

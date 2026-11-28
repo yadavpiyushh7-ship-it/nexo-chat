@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { X, AtSign, UserPlus, Loader2, Link2, Copy, Check, ShieldCheck, RefreshCw, Mail } from 'lucide-react';
+import { X, AtSign, UserPlus, Loader2, Link2, Copy, Check, ShieldCheck, RefreshCw, Mail, Users } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import AvatarIcon from './AvatarIcon';
 import { DEFAULT_DIRECTORY_PEERS } from '../mockData';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useGoogleAuth, fetchGoogleContacts } from '../lib/googleApis';
 
-export default function NewChatModal({ isOpen, onClose, onStartChat, currentUser }) {
+export default function NewChatModal({ isOpen, onClose, onStartChat, onOpenNewGroup, currentUser }) {
   const { t } = useLanguage();
   const { token: googleToken, isSignedIn: googleSignedIn, loading: googleLoading, signIn: signInGoogle } = useGoogleAuth();
   const [query, setQuery] = useState('');
@@ -61,17 +61,48 @@ export default function NewChatModal({ isOpen, onClose, onStartChat, currentUser
     const fetchProfiles = async () => {
       setLoadingUsers(true);
       try {
+        const mergedMap = new Map();
+        const { data: usersData } = await supabase
+          .from('users')
+          .select('id, username, name, avatar_url, updated_at')
+          .order('updated_at', { ascending: false })
+          .limit(40);
+        if (Array.isArray(usersData)) {
+          usersData.forEach((u) => {
+            if (u.id !== currentUser?.id && u.username !== currentUser?.username) {
+              mergedMap.set((u.username || u.id).toLowerCase(), {
+                id: u.id,
+                username: u.username,
+                full_name: u.name || u.username?.replace('@', ''),
+                avatar_url: u.avatar_url || null,
+                mood: 'Nexo E2EE Peer',
+              });
+            }
+          });
+        }
+
         const { data, error } = await supabase
           .from('profiles')
-          .select('id, username, full_name, mood, focus_reply, updated_at')
+          .select('id, username, full_name, avatar_url, mood, focus_reply, updated_at')
           .order('updated_at', { ascending: false })
           .limit(40);
 
-        if (!error && data && isMounted) {
-          const others = data.filter(
-            (p) => p.id !== currentUser?.id && p.username !== currentUser?.username
-          );
-          setDbUsers(others);
+        if (!error && Array.isArray(data)) {
+          data.forEach((p) => {
+            if (p.id !== currentUser?.id && p.username !== currentUser?.username) {
+              const key = (p.username || p.id).toLowerCase();
+              const prev = mergedMap.get(key) || {};
+              mergedMap.set(key, {
+                ...prev,
+                ...p,
+                avatar_url: prev.avatar_url || p.avatar_url || null,
+              });
+            }
+          });
+        }
+
+        if (isMounted) {
+          setDbUsers(Array.from(mergedMap.values()));
         }
       } catch (err) {
         console.warn('Profiles search warning:', err);
@@ -257,15 +288,27 @@ export default function NewChatModal({ isOpen, onClose, onStartChat, currentUser
           </div>
         </form>
 
-        {/* Optional First Message Input */}
-        <div className="mt-2.5 flex-shrink-0">
+        <div className="mt-2.5 flex-shrink-0 flex items-center gap-2">
           <input
             type="text"
             value={firstMessage}
             onChange={(e) => setFirstMessage(e.target.value)}
             placeholder="Optional encrypted greeting message..."
-            className="w-full px-3.5 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#111b21] border border-transparent focus:border-[#0055ff] text-[#111b21] dark:text-white text-[13px] focus:outline-none transition-all"
+            className="flex-1 px-3.5 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#111b21] border border-transparent focus:border-[#0055ff] text-[#111b21] dark:text-white text-[13px] focus:outline-none transition-all"
           />
+          {onOpenNewGroup && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose?.();
+                onOpenNewGroup();
+              }}
+              className="px-3 py-2 rounded-xl bg-[#00a884]/12 hover:bg-[#00a884]/20 text-[#00a884] text-[12.5px] font-semibold flex items-center gap-1.5 flex-shrink-0 cursor-pointer"
+            >
+              <Users className="w-4 h-4" />
+              <span>New Group</span>
+            </button>
+          )}
         </div>
 
         {/* Live Directory + Sync Google Contacts (People API) */}

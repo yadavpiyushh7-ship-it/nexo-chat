@@ -7,6 +7,7 @@ import ChatWindow from './components/ChatWindow';
 import ContactDetailsDrawer from './components/ContactDetailsDrawer';
 import CallModal from './components/CallModal';
 import NewChatModal from './components/NewChatModal';
+import NewGroupModal from './components/NewGroupModal';
 import ScheduledQueueModal from './components/ScheduledQueueModal';
 import StarredMessagesModal from './components/StarredMessagesModal';
 import ConnectedDevicesModal from './components/ConnectedDevicesModal';
@@ -21,6 +22,7 @@ import YouTubeHubView from './components/YouTubeHubView';
 import AppLockScreen from './components/AppLockScreen';
 import AvatarIcon from './components/AvatarIcon';
 import AvatarStudio from './components/AvatarStudio';
+import ErrorBoundary from './components/ErrorBoundary';
 import { Plus, CheckCircle2, X, Phone, PhoneOff, Video, Laptop, ShieldCheck, UserPlus, Loader2, Bell } from 'lucide-react';
 import {
   INITIAL_ARCHIVED,
@@ -47,6 +49,28 @@ import {
 } from './lib/notifications';
 
 const normalizeHandle = (h) => String(h || '').trim().replace(/^@+/, '').toLowerCase();
+
+const getDmRoomId = (keyA, keyB) => {
+  const cleanA = normalizeHandle(keyA) || String(keyA || 'anon').toLowerCase();
+  const cleanB = normalizeHandle(keyB) || String(keyB || 'peer').toLowerCase();
+  return `dm_${[cleanA, cleanB].sort().join('_')}`;
+};
+
+const isCommunityChannel = (chat) => {
+  if (!chat) return false;
+  if (chat.isCommunity === true) return true;
+  if (
+    chat.id === 'chat_placement_cell' ||
+    chat.id === 'chat_dsa_squad' ||
+    chat.id === 'chat_dsa_group'
+  ) {
+    return true;
+  }
+  const n = String(chat.name || '');
+  return /^placement cell\s*[–-]/i.test(n) || /^dsa\s*&\s*coding prep squad/i.test(n);
+};
+
+const FILE_CHUNK_SIZE = 180000;
 
 const isValidUUID = (str) =>
   typeof str === 'string' &&
@@ -104,6 +128,7 @@ export default function App() {
 
   // 3. Modals & Screens
   const [isNewChatOpen, setIsNewChatOpen] = useState(false);
+  const [isNewGroupOpen, setIsNewGroupOpen] = useState(false);
   const [isScheduledQueueOpen, setIsScheduledQueueOpen] = useState(false);
   const [isStarredOpen, setIsStarredOpen] = useState(false);
   const [isConnectedDevicesOpen, setIsConnectedDevicesOpen] = useState(false);
@@ -122,9 +147,9 @@ export default function App() {
   });
   const [chatWallpaper, setChatWallpaper] = useState(() => {
     try {
-      return localStorage.getItem('nexo_chat_wallpaper') || 'default';
+      return localStorage.getItem('nexo_chat_wallpaper') || 'whatsapp_doodle';
     } catch {
-      return 'default';
+      return 'whatsapp_doodle';
     }
   });
   const [themeMode, setThemeMode] = useState(() => {
@@ -201,9 +226,11 @@ export default function App() {
   });
   const [archivedChats, setArchivedChats] = useState(INITIAL_ARCHIVED);
   const [activeChatId, setActiveChatId] = useState(() =>
-    typeof window !== 'undefined' && window.innerWidth >= 768 ? 'chat_placement_cell' : null
+    typeof window !== 'undefined' && window.innerWidth >= 768 ? 'self_vault' : null
   );
   const [replyingTo, setReplyingTo] = useState(null);
+  const fileChunkBufferRef = useRef({});
+  const peerAvatarsRef = useRef({});
 
   // Persist chats & messages across browser reloads
   useEffect(() => {
@@ -750,7 +777,85 @@ export default function App() {
     });
   }, []);
 
-  // Realtime Channel Subscription & E2EE Decryption + Call/Image Envelope Handlers
+  const applyPeerProfileUpdate = useCallback((profile) => {
+    if (!profile) return;
+    const targetId = profile.id;
+    const targetHandle = normalizeHandle(profile.username || profile.handle);
+    const nextAvatar = profile.avatar_url || profile.avatar || null;
+    const nextName = profile.name || profile.full_name || null;
+
+    if (targetId && nextAvatar) peerAvatarsRef.current[targetId] = nextAvatar;
+    if (targetHandle && nextAvatar) peerAvatarsRef.current[targetHandle] = nextAvatar;
+
+    if (targetId === userRef.current?.id) return;
+
+    setChats((prev) =>
+      prev.map((c) => {
+        const matchId = targetId && (c.id === targetId || c.recipientId === targetId);
+        const matchHandle = targetHandle && normalizeHandle(c.handle) === targetHandle;
+        const nextMessages = c.messages.map((m) => {
+          const msgMatch =
+            (targetId && m.senderId === targetId) ||
+            (targetHandle && normalizeHandle(m.senderUsername) === targetHandle) ||
+            (!m.isSender && (matchId || matchHandle));
+          if (!msgMatch) return m;
+          return {
+            ...m,
+            senderAvatar: nextAvatar !== null ? nextAvatar : m.senderAvatar,
+            senderName: nextName || m.senderName,
+          };
+        });
+
+        if (!matchId && !matchHandle) {
+          const changed = nextMessages.some((m, i) => m !== c.messages[i]);
+          return changed ? { ...c, messages: nextMessages } : c;
+        }
+        return {
+          ...c,
+          avatar: nextAvatar !== null ? nextAvatar : c.avatar,
+          name: nextName || c.name,
+          messages: nextMessages,
+        };
+      })
+    );
+  }, []);
+
+  // Load user profiles from public.users & public.profiles on startup for cross-device avatar sync
+  useEffect(() => {
+    let mounted = true;
+    const hydrateAvatars = async () => {
+      try {
+        const { data } = await supabase.from('users').select('*').limit(100);
+        if (mounted && Array.isArray(data)) {
+          data.forEach((row) => applyPeerProfileUpdate(row));
+        }
+      } catch {}
+      try {
+        const { data } = await supabase.from('profiles').select('*').limit(100);
+        if (mounted && Array.isArray(data)) {
+          data.forEach((row) => applyPeerProfileUpdate(row));
+        }
+      } catch {}
+    };
+    hydrateAvatars();
+
+    const usersChannel = supabase
+      .channel('nexo-users-avatars')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'users' }, (payload) => {
+        if (payload?.new) applyPeerProfileUpdate(payload.new);
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, (payload) => {
+        if (payload?.new) applyPeerProfileUpdate(payload.new);
+      })
+      .subscribe();
+
+    return () => {
+      mounted = false;
+      supabase.removeChannel(usersChannel);
+    };
+  }, [applyPeerProfileUpdate]);
+
+  // Realtime Channel Subscription & E2EE Decryption + Call/Image/File/Group/Profile Envelope Handlers
   const handleIncomingMessageRecord = useCallback(async (record, options = {}) => {
     if (!record || !record.id) return;
     const isHistoricalSync = Boolean(options.isHistorical);
@@ -758,7 +863,7 @@ export default function App() {
     const currentHandleNormalized = normalizeHandle(userRef.current?.username);
     if (!currentUserId) return;
 
-    // 1. Intercept "__NEXO_CALL__:", "__NEXO_EDIT__:", and "__NEXO_SYNC__:" control rows BEFORE treating as chat messages
+    // 1. Intercept internal control envelopes BEFORE treating as chat messages
     const maybeCtrlContent = typeof record.content === 'string' ? record.content : '';
     if (maybeCtrlContent.startsWith('__NEXO_CALL__:')) {
       if (!isHistoricalSync) {
@@ -767,6 +872,63 @@ export default function App() {
           handleIncomingCallSignal(parsedCall);
         } catch {}
       }
+      return;
+    }
+
+    if (maybeCtrlContent.startsWith('__NEXO_SCAM_REPORT__:')) {
+      return;
+    }
+
+    if (maybeCtrlContent.startsWith('__NEXO_PROFILE__:')) {
+      try {
+        const parsedProfile = JSON.parse(maybeCtrlContent.slice('__NEXO_PROFILE__:'.length));
+        applyPeerProfileUpdate(parsedProfile);
+      } catch {}
+      return;
+    }
+
+    if (maybeCtrlContent.startsWith('__NEXO_GROUP__:')) {
+      try {
+        const grp = JSON.parse(maybeCtrlContent.slice('__NEXO_GROUP__:'.length));
+        const myNorm = currentHandleNormalized;
+        const isMember =
+          grp.creator_id === currentUserId ||
+          (Array.isArray(grp.members) &&
+            grp.members.some(
+              (m) => m.id === currentUserId || (myNorm && normalizeHandle(m.handle) === myNorm)
+            ));
+        if (isMember && grp.id) {
+          setChats((prev) => {
+            if (prev.some((c) => c.id === grp.id)) return prev;
+            const syncedGroup = {
+              id: grp.id,
+              name: grp.name || 'New Group',
+              handle: grp.handle || `@${String(grp.name || 'group').toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+              avatar: grp.avatar || null,
+              isGroup: true,
+              isCommunity: false,
+              members: grp.members || [],
+              folder: 'groups',
+              status: 'accepted',
+              online: true,
+              unreadCount: grp.creator_id === currentUserId ? 0 : 1,
+              lastSeen: `${(grp.members || []).length + 1} participants`,
+              bio: `Group created by ${grp.creator_name || 'Nexo Peer'}`,
+              messages: [
+                {
+                  id: `m_grp_init_${grp.id}`,
+                  isSender: grp.creator_id === currentUserId,
+                  senderName: grp.creator_name || 'Group Admin',
+                  text: `👥 Created group "${grp.name}"`,
+                  time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase(),
+                  read: grp.creator_id === currentUserId,
+                },
+              ],
+            };
+            return [prev[0], syncedGroup, ...prev.slice(1)];
+          });
+        }
+      } catch {}
       return;
     }
 
@@ -799,31 +961,104 @@ export default function App() {
       return;
     }
 
+    // Reassemble "__NEXO_CHUNK__:" multi-part files seamlessly
+    let reassembledFileRecord = null;
+    if (maybeCtrlContent.startsWith('__NEXO_CHUNK__:')) {
+      try {
+        const chunkMeta = JSON.parse(maybeCtrlContent.slice('__NEXO_CHUNK__:'.length));
+        const fid = chunkMeta?.fileId;
+        if (!fid || chunkMeta.total <= 0) return;
+
+        const isChunkForMe =
+          chunkMeta.sender_id === currentUserId ||
+          chunkMeta.receiver_id === currentUserId ||
+          (chunkMeta.receiver_username && normalizeHandle(chunkMeta.receiver_username) === currentHandleNormalized) ||
+          Boolean(chunkMeta.group_id);
+        if (!isChunkForMe) return;
+
+        if (!fileChunkBufferRef.current[fid]) {
+          fileChunkBufferRef.current[fid] = {
+            total: chunkMeta.total,
+            parts: new Array(chunkMeta.total),
+            received: 0,
+            meta: chunkMeta,
+          };
+        }
+        const buf = fileChunkBufferRef.current[fid];
+        if (!buf.parts[chunkMeta.index]) {
+          buf.parts[chunkMeta.index] = chunkMeta.chunk || '';
+          buf.received += 1;
+        }
+        if (buf.received < buf.total) {
+          return; // Wait for remaining chunks
+        }
+        const fullDataUrl = buf.parts.join('');
+        delete fileChunkBufferRef.current[fid];
+        reassembledFileRecord = {
+          ...record,
+          id: fid,
+          sender_id: chunkMeta.sender_id || record.sender_id,
+          sender_name: chunkMeta.sender_name || record.sender_name,
+          sender_username: chunkMeta.sender_username || record.sender_username,
+          sender_avatar: chunkMeta.sender_avatar || record.sender_avatar,
+          receiver_id: chunkMeta.receiver_id || record.receiver_id,
+          receiver_username: chunkMeta.receiver_username || record.receiver_username,
+          dmRoomId: chunkMeta.dmRoomId || record.dmRoomId,
+          group_id: chunkMeta.group_id || record.group_id,
+          group_name: chunkMeta.group_name || record.group_name,
+          mediaType:
+            chunkMeta.kind === 'image' || String(chunkMeta.mime || '').startsWith('image/')
+              ? 'image'
+              : chunkMeta.mediaType || (String(chunkMeta.mime || '').startsWith('video/') ? 'video' : String(chunkMeta.mime || '').startsWith('audio/') ? 'audio' : 'document'),
+          mimeType: chunkMeta.mime,
+          image:
+            chunkMeta.kind === 'image' || String(chunkMeta.mime || '').startsWith('image/')
+              ? fullDataUrl
+              : null,
+          is_hd: Boolean(chunkMeta.is_hd),
+          attachment: fullDataUrl,
+          media_url: fullDataUrl,
+          fileName: chunkMeta.name,
+          fileSize: chunkMeta.size,
+          fileExt: chunkMeta.ext,
+          content: chunkMeta.caption || '',
+          text: chunkMeta.caption || '',
+        };
+      } catch {
+        return;
+      }
+    }
+
+    const activeRec = reassembledFileRecord || record;
+    const groupId = activeRec.group_id || record.group_id || null;
     const isIncomingForMe =
-      record.receiver_id === currentUserId ||
-      (record.receiver_username && normalizeHandle(record.receiver_username) === currentHandleNormalized);
-    const isMySentEcho = record.sender_id === currentUserId;
+      Boolean(groupId) ||
+      activeRec.receiver_id === currentUserId ||
+      (activeRec.receiver_username && normalizeHandle(activeRec.receiver_username) === currentHandleNormalized);
+    const isMySentEcho = activeRec.sender_id === currentUserId;
     if (!isIncomingForMe && !isMySentEcho) return;
 
-    const contactId = isIncomingForMe ? record.sender_id : record.receiver_id;
+    const contactId = groupId || (isIncomingForMe ? activeRec.sender_id : activeRec.receiver_id);
     if (!contactId) return;
     if (
+      !groupId &&
       isIncomingForMe &&
       (blockedSenderIdsRef.current.includes(contactId) ||
-        (record.sender_username && blockedSenderIdsRef.current.includes(`@${normalizeHandle(record.sender_username)}`)))
+        (activeRec.sender_username && blockedSenderIdsRef.current.includes(`@${normalizeHandle(activeRec.sender_username)}`)))
     ) {
       return;
     }
     const isCurrentlyOpen = activeChatIdRef.current === contactId;
 
-    // 2. Check for "__NEXO_IMG__:" image envelope first in content/text
+    // 2. Check for "__NEXO_IMG__:" and "__NEXO_FILE__:" envelopes first in content/text
     let imgPayload = null;
-    const rawContent = record.content || '';
+    let filePayload = null;
+    const rawContent = activeRec.content || '';
     const imgSource =
       typeof rawContent === 'string' && rawContent.startsWith('__NEXO_IMG__:')
         ? rawContent
-        : typeof record.text === 'string' && record.text.startsWith('__NEXO_IMG__:')
-        ? record.text
+        : typeof activeRec.text === 'string' && activeRec.text.startsWith('__NEXO_IMG__:')
+        ? activeRec.text
         : null;
     if (imgSource) {
       try {
@@ -831,16 +1066,30 @@ export default function App() {
       } catch {}
     }
 
+    const fileSource =
+      typeof rawContent === 'string' && rawContent.startsWith('__NEXO_FILE__:')
+        ? rawContent
+        : typeof activeRec.text === 'string' && activeRec.text.startsWith('__NEXO_FILE__:')
+        ? activeRec.text
+        : null;
+    if (fileSource) {
+      try {
+        filePayload = JSON.parse(fileSource.slice('__NEXO_FILE__:'.length));
+      } catch {}
+    }
+
     // 3. Cache sender's E2EE public JWK & parse JSON envelope metadata
-    let senderPubJwk = record.senderPubJwk || null;
+    let senderPubJwk = activeRec.senderPubJwk || null;
     let parsedEnvelope = null;
     let decodedText = imgPayload
       ? (imgPayload.caption || '')
-      : (record.text && !String(record.text).startsWith('__NEXO_IMG__:') ? record.text : '') ||
-        (typeof rawContent === 'string' && !rawContent.startsWith('{') && !rawContent.startsWith('__NEXO_IMG__:') ? rawContent : '');
+      : filePayload
+      ? (filePayload.caption || '')
+      : (activeRec.text && !String(activeRec.text).startsWith('__NEXO_') ? activeRec.text : '') ||
+        (typeof rawContent === 'string' && !rawContent.startsWith('{') && !rawContent.startsWith('__NEXO_') ? rawContent : '');
     let isE2EE = false;
 
-    if (!imgPayload && typeof rawContent === 'string' && rawContent.startsWith('{')) {
+    if (!imgPayload && !filePayload && typeof rawContent === 'string' && rawContent.startsWith('{')) {
       try {
         parsedEnvelope = JSON.parse(rawContent);
         if (parsedEnvelope?.__e2ee && parsedEnvelope?.ciphertext && parsedEnvelope?.iv) {
@@ -860,16 +1109,16 @@ export default function App() {
             if (decrypted && !decrypted.startsWith('🔒 Encrypted message')) {
               decodedText = decrypted;
             } else {
-              decodedText = record.text || parsedEnvelope.text || parsedEnvelope.fallbackText || decrypted || '';
+              decodedText = activeRec.text || parsedEnvelope.text || parsedEnvelope.fallbackText || decrypted || '';
             }
           } catch {
-            decodedText = record.text || parsedEnvelope.text || parsedEnvelope.fallbackText || '';
+            decodedText = activeRec.text || parsedEnvelope.text || parsedEnvelope.fallbackText || '';
           }
         } else if (parsedEnvelope?.text) {
-          decodedText = record.text || parsedEnvelope.text;
+          decodedText = activeRec.text || parsedEnvelope.text;
         }
       } catch {}
-    } else if (!imgPayload && record.ciphertext && record.iv) {
+    } else if (!imgPayload && !filePayload && activeRec.ciphertext && activeRec.iv) {
       try {
         isE2EE = true;
         if (senderPubJwk && contactId) {
@@ -881,97 +1130,136 @@ export default function App() {
           senderPubJwk || peerPubKeysRef.current[contactId],
           seed
         );
-        const decrypted = await decryptMessageText(record.ciphertext, record.iv, aesKey);
+        const decrypted = await decryptMessageText(activeRec.ciphertext, activeRec.iv, aesKey);
         if (decrypted && !decrypted.startsWith('🔒 Encrypted message')) {
           decodedText = decrypted;
         }
       } catch {}
     }
 
+    const resolvedMime = filePayload?.mime || activeRec.mimeType || parsedEnvelope?.mimeType || '';
+    const resolvedAttachmentUrl =
+      filePayload?.dataUrl ||
+      activeRec.attachment ||
+      parsedEnvelope?.attachment ||
+      (activeRec.media_type && activeRec.media_type !== 'image' ? activeRec.media_url : null);
     const resolvedAudioUrl =
-      record.audio_url ||
+      activeRec.audio_url ||
       parsedEnvelope?.audio_url ||
-      (record.media_type === 'audio' ? record.media_url : null);
-    const resolvedAudioDuration = record.audio_duration || parsedEnvelope?.audio_duration || record.duration || null;
-    const resolvedImage = imgPayload?.image_url || (record.media_type === 'image' ? record.media_url : null);
-    const resolvedIsHd = Boolean(imgPayload?.is_hd || record.is_hd || parsedEnvelope?.is_hd);
-    const resolvedSenderName = imgPayload?.sender_name || record.sender_name || parsedEnvelope?.sender_name || null;
-    const resolvedSenderUsername = imgPayload?.sender_username || record.sender_username || parsedEnvelope?.sender_username || null;
-    const resolvedSenderAvatar = imgPayload?.sender_avatar || record.sender_avatar || parsedEnvelope?.sender_avatar || null;
+      (filePayload && String(resolvedMime).startsWith('audio/') ? filePayload.dataUrl : null) ||
+      (activeRec.media_type === 'audio' ? (activeRec.media_url || resolvedAttachmentUrl) : null);
+    const resolvedAudioDuration = activeRec.audio_duration || parsedEnvelope?.audio_duration || activeRec.duration || null;
+    const resolvedImage =
+      imgPayload?.image_url ||
+      (activeRec.image && String(activeRec.image).startsWith('data:image/') ? activeRec.image : null) ||
+      (filePayload && String(resolvedMime).startsWith('image/') ? filePayload.dataUrl : null) ||
+      (activeRec.media_type === 'image' ? activeRec.media_url : null);
+    const resolvedIsHd = Boolean(imgPayload?.is_hd || activeRec.is_hd || parsedEnvelope?.is_hd);
+    const resolvedMediaType = resolvedAudioUrl
+      ? 'audio'
+      : resolvedImage
+      ? 'image'
+      : (activeRec.mediaType || parsedEnvelope?.mediaType || filePayload?.mediaType || (String(resolvedMime).startsWith('video/') ? 'video' : activeRec.media_type) || (resolvedAttachmentUrl ? 'document' : null));
+    const resolvedSenderName =
+      imgPayload?.sender_name || filePayload?.sender_name || activeRec.sender_name || parsedEnvelope?.sender_name || null;
+    const resolvedSenderUsername =
+      imgPayload?.sender_username || filePayload?.sender_username || activeRec.sender_username || parsedEnvelope?.sender_username || null;
+    const resolvedSenderAvatar =
+      imgPayload?.sender_avatar ||
+      filePayload?.sender_avatar ||
+      activeRec.sender_avatar ||
+      parsedEnvelope?.sender_avatar ||
+      peerAvatarsRef.current[activeRec.sender_id] ||
+      peerAvatarsRef.current[normalizeHandle(resolvedSenderUsername)] ||
+      null;
+    const resolvedGroupId = groupId || imgPayload?.group_id || filePayload?.group_id || parsedEnvelope?.group_id || null;
+    const resolvedGroupName = activeRec.group_name || imgPayload?.group_name || filePayload?.group_name || parsedEnvelope?.group_name || null;
+    const expectedDmRoomId =
+      !resolvedGroupId && (activeRec.sender_id || resolvedSenderUsername) && (activeRec.receiver_id || activeRec.receiver_username)
+        ? getDmRoomId(activeRec.sender_id || resolvedSenderUsername, activeRec.receiver_id || activeRec.receiver_username)
+        : null;
     const isAlreadyInState = chatsRef.current.some(
-      (c) => (c.id === contactId || c.recipientId === contactId) && c.messages.some((m) => m.id === record.id)
+      (c) => (c.id === (resolvedGroupId || contactId) || c.recipientId === contactId) && c.messages.some((m) => m.id === activeRec.id)
     );
 
     const formattedMsg = {
-      id: record.id,
+      id: activeRec.id,
       isSender: isMySentEcho,
-      senderId: record.sender_id || null,
+      senderId: activeRec.sender_id || null,
       senderName: resolvedSenderName,
       senderUsername: resolvedSenderUsername,
       senderAvatar: resolvedSenderAvatar,
-      text: record.deleted_for_everyone ? 'This message was deleted' : (decodedText || ''),
+      text: activeRec.deleted_for_everyone ? 'This message was deleted' : (decodedText || ''),
       content: decodedText || '',
-      image: record.deleted_for_everyone ? null : resolvedImage,
+      image: activeRec.deleted_for_everyone ? null : resolvedImage,
       is_hd: resolvedIsHd,
-      mediaUrl: record.deleted_for_everyone ? null : (resolvedAudioUrl || resolvedImage || record.media_url),
-      mediaType: resolvedAudioUrl ? 'audio' : resolvedImage ? 'image' : record.media_type,
-      audio_url: record.deleted_for_everyone ? null : resolvedAudioUrl,
+      mediaUrl: activeRec.deleted_for_everyone ? null : (resolvedAudioUrl || resolvedImage || resolvedAttachmentUrl || activeRec.media_url),
+      mediaType: resolvedMediaType,
+      mimeType: resolvedMime || null,
+      audio_url: activeRec.deleted_for_everyone ? null : resolvedAudioUrl,
       audio_duration: resolvedAudioDuration,
       duration: resolvedAudioDuration,
-      attachment: record.attachment || null,
-      fileName: imgPayload?.file_name || record.fileName || parsedEnvelope?.fileName || null,
-      fileSize: imgPayload?.file_size || record.fileSize || parsedEnvelope?.fileSize || null,
-      fileExt: record.fileExt || parsedEnvelope?.fileExt || null,
-      youtubeVideo: record.youtubeVideo || parsedEnvelope?.youtubeVideo || null,
-      isCallLog: Boolean(record.isCallLog || parsedEnvelope?.isCallLog),
-      callType: record.callType || parsedEnvelope?.callType || null,
-      callDurationText: record.callDurationText || parsedEnvelope?.callDurationText || null,
-      time: new Date(record.created_at || Date.now()).toLocaleTimeString([], {
+      attachment: activeRec.deleted_for_everyone ? null : resolvedAttachmentUrl,
+      fileName: imgPayload?.file_name || filePayload?.name || activeRec.fileName || parsedEnvelope?.fileName || null,
+      fileSize: imgPayload?.file_size || filePayload?.size || activeRec.fileSize || parsedEnvelope?.fileSize || null,
+      fileExt: filePayload?.ext || activeRec.fileExt || parsedEnvelope?.fileExt || null,
+      youtubeVideo: activeRec.youtubeVideo || parsedEnvelope?.youtubeVideo || null,
+      isCallLog: Boolean(activeRec.isCallLog || parsedEnvelope?.isCallLog),
+      callType: activeRec.callType || parsedEnvelope?.callType || null,
+      callDurationText: activeRec.callDurationText || parsedEnvelope?.callDurationText || null,
+      time: new Date(activeRec.created_at || Date.now()).toLocaleTimeString([], {
         hour: 'numeric',
         minute: '2-digit',
         hour12: true,
       }).toLowerCase(),
-      read: isIncomingForMe ? isCurrentlyOpen : (record.status === 'read'),
-      isStarred: Boolean(record.is_starred),
+      read: isIncomingForMe ? isCurrentlyOpen : (activeRec.status === 'read'),
+      isStarred: Boolean(activeRec.is_starred),
       isE2EE,
-      deletedForEveryone: Boolean(record.deleted_for_everyone),
+      deletedForEveryone: Boolean(activeRec.deleted_for_everyone),
     };
 
-    const existingChat = chatsRef.current.find(
-      (c) =>
-        c.recipientId === contactId ||
-        c.id === contactId ||
-        (resolvedSenderUsername && normalizeHandle(c.handle) === normalizeHandle(resolvedSenderUsername))
-    );
-    const otherPartyDisplayName = isIncomingForMe
+    const matchTargetChat = (c) => {
+      if (resolvedGroupId) return c.id === resolvedGroupId;
+      if (c.isSelfChat || c.isGroup) return false;
+      if (c.recipientId === contactId || c.id === contactId) return true;
+      if (resolvedSenderUsername && isIncomingForMe && normalizeHandle(c.handle) === normalizeHandle(resolvedSenderUsername)) return true;
+      if (activeRec.receiver_username && !isIncomingForMe && normalizeHandle(c.handle) === normalizeHandle(activeRec.receiver_username)) return true;
+      if (expectedDmRoomId && c.dmRoomId && c.dmRoomId === expectedDmRoomId) return true;
+      if (expectedDmRoomId && (c.recipientId || c.handle)) {
+        const candRoom = getDmRoomId(userRef.current?.id || currentHandleNormalized, c.recipientId || c.handle);
+        if (candRoom === expectedDmRoomId) return true;
+      }
+      return false;
+    };
+
+    const existingChat = chatsRef.current.find(matchTargetChat);
+    const otherPartyDisplayName = resolvedGroupId
+      ? (resolvedGroupName || existingChat?.name || 'Nexo Group')
+      : isIncomingForMe
       ? (resolvedSenderName || existingChat?.name || 'Nexo Peer')
-      : (existingChat?.name || record.receiver_name || 'Nexo Peer');
+      : (existingChat?.name || activeRec.receiver_name || 'Nexo Peer');
 
     setChats((prevChats) => {
-      const chatIndex = prevChats.findIndex(
-        (c) =>
-          c.recipientId === contactId ||
-          c.id === contactId ||
-          (resolvedSenderUsername && normalizeHandle(c.handle) === normalizeHandle(resolvedSenderUsername))
-      );
+      const chatIndex = prevChats.findIndex(matchTargetChat);
       if (chatIndex >= 0) {
         return prevChats.map((c, idx) => {
           if (idx !== chatIndex) return c;
           const nextPubJwk = senderPubJwk || c.e2eePubJwk || null;
           const nextName =
-            isIncomingForMe && resolvedSenderName && resolvedSenderName !== userRef.current?.name
+            !resolvedGroupId && isIncomingForMe && resolvedSenderName && resolvedSenderName !== userRef.current?.name
               ? resolvedSenderName
               : c.name;
           const nextHandle =
-            isIncomingForMe && resolvedSenderUsername && normalizeHandle(resolvedSenderUsername) !== currentHandleNormalized
+            !resolvedGroupId && isIncomingForMe && resolvedSenderUsername && normalizeHandle(resolvedSenderUsername) !== currentHandleNormalized
               ? resolvedSenderUsername
               : c.handle;
           const nextAvatar =
-            isIncomingForMe && resolvedSenderAvatar ? resolvedSenderAvatar : c.avatar;
+            !resolvedGroupId && isIncomingForMe && resolvedSenderAvatar ? resolvedSenderAvatar : c.avatar;
           const alreadyHas = c.messages.some((m) => m.id === formattedMsg.id);
           if (alreadyHas) {
             return {
               ...c,
+              dmRoomId: c.dmRoomId || expectedDmRoomId || undefined,
               name: nextName,
               handle: nextHandle,
               avatar: nextAvatar,
@@ -981,6 +1269,7 @@ export default function App() {
           }
           return {
             ...c,
+            dmRoomId: c.dmRoomId || expectedDmRoomId || undefined,
             name: nextName,
             handle: nextHandle,
             avatar: nextAvatar,
@@ -990,26 +1279,41 @@ export default function App() {
           };
         });
       }
-      const newChatObj = {
-        id: contactId,
-        recipientId: contactId,
-        name: otherPartyDisplayName,
-        handle: resolvedSenderUsername || record.receiver_username || `@peer_${String(contactId).slice(0, 5)}`,
-        avatar: resolvedSenderAvatar || null,
-        bio: 'Nexo E2EE Peer',
-        e2eePubJwk: senderPubJwk || null,
-        folder: 'all',
-        status: 'accepted',
-        online: true,
-        unreadCount: isIncomingForMe && !isCurrentlyOpen && !isHistoricalSync ? 1 : 0,
-        lastSeen: 'Active now',
-        messages: [formattedMsg],
-      };
+      const newChatObj = resolvedGroupId
+        ? {
+            id: resolvedGroupId,
+            name: resolvedGroupName || 'Nexo Group',
+            handle: `@${String(resolvedGroupName || 'group').toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+            isGroup: true,
+            isCommunity: false,
+            folder: 'groups',
+            status: 'accepted',
+            online: true,
+            unreadCount: isIncomingForMe && !isCurrentlyOpen && !isHistoricalSync ? 1 : 0,
+            lastSeen: 'Group Chat',
+            messages: [formattedMsg],
+          }
+        : {
+            id: contactId,
+            recipientId: contactId,
+            dmRoomId: expectedDmRoomId || undefined,
+            name: otherPartyDisplayName,
+            handle: resolvedSenderUsername || activeRec.receiver_username || `@peer_${String(contactId).slice(0, 5)}`,
+            avatar: resolvedSenderAvatar || null,
+            bio: 'Nexo E2EE Peer',
+            e2eePubJwk: senderPubJwk || null,
+            folder: 'all',
+            status: 'accepted',
+            online: true,
+            unreadCount: isIncomingForMe && !isCurrentlyOpen && !isHistoricalSync ? 1 : 0,
+            lastSeen: 'Active now',
+            messages: [formattedMsg],
+          };
       return [prevChats[0], newChatObj, ...prevChats.slice(1)];
     });
 
     // Trigger sound, in-app toast & browser Notification when incoming & unseen
-    if (!isHistoricalSync && isIncomingForMe && !isAlreadyInState) {
+    if (!isHistoricalSync && isIncomingForMe && !isMySentEcho && !isAlreadyInState) {
       const shouldNotify =
         (typeof document !== 'undefined' && document.hidden) || !isCurrentlyOpen;
       if (shouldNotify) {
@@ -1088,6 +1392,9 @@ export default function App() {
       .on('broadcast', { event: 'new-message' }, ({ payload }) => {
         handleIncomingMessageRecord(payload);
       })
+      .on('broadcast', { event: 'profile_updated' }, ({ payload }) => {
+        applyPeerProfileUpdate(payload);
+      })
       .on('broadcast', { event: 'edit_message' }, ({ payload }) => {
         if (!payload?.id || typeof payload.text !== 'string') return;
         setChats((prev) =>
@@ -1125,6 +1432,9 @@ export default function App() {
     nexoDbChannel
       .on('broadcast', { event: 'new-message' }, ({ payload }) => {
         handleIncomingMessageRecord(payload);
+      })
+      .on('broadcast', { event: 'profile_updated' }, ({ payload }) => {
+        applyPeerProfileUpdate(payload);
       })
       .on('broadcast', { event: 'edit_message' }, ({ payload }) => {
         if (!payload?.id || typeof payload.text !== 'string') return;
@@ -1231,19 +1541,21 @@ export default function App() {
     return chats.find((c) => c.id === activeChatId) || null;
   }, [chats, activeChatId]);
 
-  // Dynamic Sidebar Badge: exact sum of unread messages in active chats (clears immediately on open)
+  // Dynamic Sidebar Badge: exact sum of unread messages in active Chats tab (excludes Communities)
   const totalUnreadCount = useMemo(() => {
     return chats.reduce((sum, c) => {
-      if (c.status === 'pending') return sum;
+      if (c.status === 'pending' || isCommunityChannel(c)) return sum;
       return sum + (c.unreadCount || 0);
     }, 0);
   }, [chats]);
 
-  // Filtered and pinned chats sorting
+  // Filtered and pinned chats sorting (strictly separates Communities into Communities tab)
   const filteredChats = useMemo(() => {
     const q = searchQuery.toLowerCase();
     return chats
       .filter((c) => {
+        if (isCommunityChannel(c)) return false;
+
         const matchesSearch =
           c.name.toLowerCase().includes(q) ||
           (c.handle && c.handle.toLowerCase().includes(q)) ||
@@ -1732,11 +2044,12 @@ export default function App() {
     handleCancelScheduled(item.id);
   };
 
-  const handleUpdateUser = (updatedUser) => {
+  const handleUpdateUser = async (updatedUser) => {
+    const resolvedAvatar = updatedUser.avatar || updatedUser.avatar_url || null;
     const normalizedUser = {
       ...updatedUser,
-      avatar: updatedUser.avatar || updatedUser.avatar_url || null,
-      avatar_url: updatedUser.avatar || updatedUser.avatar_url || null,
+      avatar: resolvedAvatar,
+      avatar_url: resolvedAvatar,
     };
     setUser(normalizedUser);
     try {
@@ -1751,7 +2064,7 @@ export default function App() {
           ? {
               ...c,
               name: dynamicSelfName,
-              avatar: normalizedUser.avatar || null,
+              avatar: resolvedAvatar,
               handle: `${normalizedUser.username} • Message yourself`,
             }
           : c
@@ -1760,6 +2073,160 @@ export default function App() {
     setBookmarkedVault((prev) =>
       prev.map((b) => (b.chatId === 'self_vault' ? { ...b, chatName: dynamicSelfName } : b))
     );
+
+    // Real-time cross-device avatar sync: upsert public.users + profiles + broadcast "profile_updated" + "__NEXO_PROFILE__:"
+    const profilePayload = {
+      id: normalizedUser.id,
+      username: normalizedUser.username,
+      name: normalizedUser.name || 'Piyush Yadav',
+      email: normalizedUser.email || '',
+      avatar_url: resolvedAvatar,
+      updated_at: new Date().toISOString(),
+    };
+
+    try {
+      supabase.from('users').upsert(profilePayload).then(() => {}).catch(() => {});
+    } catch {}
+    try {
+      supabase
+        .from('profiles')
+        .upsert({
+          id: normalizedUser.id,
+          username: normalizedUser.username,
+          full_name: normalizedUser.name || 'Piyush Yadav',
+          avatar_url: resolvedAvatar,
+          mood: normalizedUser.mood || '',
+          updated_at: profilePayload.updated_at,
+        })
+        .then(() => {})
+        .catch(() => {});
+    } catch {}
+
+    try {
+      nexoDbChannelRef.current?.send({
+        type: 'broadcast',
+        event: 'profile_updated',
+        payload: profilePayload,
+      });
+      realtimeChannelRef.current?.send({
+        type: 'broadcast',
+        event: 'profile_updated',
+        payload: profilePayload,
+      });
+    } catch {}
+
+    if (isValidUUID(normalizedUser.id)) {
+      const peerUuids = chatsRef.current
+        .map((c) => c.recipientId)
+        .filter((pid) => isValidUUID(pid) && pid !== normalizedUser.id);
+      const targets = peerUuids.length > 0 ? peerUuids.slice(0, 12) : [normalizedUser.id];
+      const profileCtrl = `__NEXO_PROFILE__:${JSON.stringify(profilePayload)}`;
+      targets.forEach((rid) => {
+        supabase
+          .from('messages')
+          .insert({
+            id: `prof_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            sender_id: normalizedUser.id,
+            receiver_id: rid,
+            content: profileCtrl,
+            status: 'sent',
+          })
+          .then(() => {})
+          .catch(() => {});
+      });
+    }
+  };
+
+  // WhatsApp-Style Multi-Select Group Creation + Real-Time Cross-Device Broadcast
+  const handleCreateGroup = async ({ name, avatar, members = [] }) => {
+    const groupId = `grp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const groupHandle = `@${name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'group'}`;
+    const creator = userRef.current || {};
+    const groupChat = {
+      id: groupId,
+      name,
+      handle: groupHandle,
+      avatar: avatar || null,
+      isGroup: true,
+      isCommunity: false,
+      members,
+      folder: 'groups',
+      status: 'accepted',
+      pinned: true,
+      online: true,
+      unreadCount: 0,
+      lastSeen: `${members.length + 1} participants`,
+      bio: `Group created by ${creator.name || 'You'}`,
+      messages: [
+        {
+          id: `m_grp_init_${Date.now()}`,
+          isSender: true,
+          senderName: creator.name || 'You',
+          text: `👥 Created group "${name}" with ${members.length} peer${members.length === 1 ? '' : 's'}`,
+          time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase(),
+          read: true,
+        },
+      ],
+    };
+
+    setChats((prev) => [prev[0] || createSelfChat(user), groupChat, ...prev.slice(1)]);
+    setActiveNavTab('chats');
+    setActiveFolder('all');
+    setActiveChatId(groupId);
+    setMobilePane('chat');
+
+    const groupEnvelope = `__NEXO_GROUP__:${JSON.stringify({
+      id: groupId,
+      name,
+      handle: groupHandle,
+      avatar: avatar || null,
+      members,
+      creator_id: creator.id,
+      creator_name: creator.name,
+      creator_username: creator.username,
+    })}`;
+
+    const groupWire = {
+      id: `grp_evt_${Date.now()}`,
+      sender_id: creator.id,
+      sender_name: creator.name,
+      sender_username: creator.username,
+      content: groupEnvelope,
+      text: groupEnvelope,
+      created_at: new Date().toISOString(),
+    };
+
+    try {
+      nexoDbChannelRef.current?.send({
+        type: 'broadcast',
+        event: 'new-message',
+        payload: groupWire,
+      });
+      realtimeChannelRef.current?.send({
+        type: 'broadcast',
+        event: 'new-message',
+        payload: groupWire,
+      });
+    } catch {}
+
+    if (isValidUUID(creator.id)) {
+      const memberUuids = members.map((m) => m.id).filter((pid) => isValidUUID(pid));
+      memberUuids.forEach((rid) => {
+        supabase
+          .from('messages')
+          .insert({
+            id: `grp_msg_${Date.now()}_${rid.slice(0, 6)}`,
+            sender_id: creator.id,
+            receiver_id: rid,
+            content: groupEnvelope,
+            status: 'sent',
+          })
+          .then(() => {})
+          .catch(() => {});
+      });
+    }
+
+    showToast(`Group "${name}" created & synced!`);
   };
 
   const handleResetWorkspace = () => {
@@ -1795,6 +2262,7 @@ export default function App() {
     const fileName = !isString ? (payload.fileName || null) : null;
     const fileSize = !isString ? (payload.fileSize || null) : null;
     const fileExt = !isString ? (payload.fileExt || null) : null;
+    const mimeType = !isString ? (payload.mimeType || null) : null;
     const poll = !isString ? (payload.poll || null) : null;
     const event = !isString ? (payload.event || null) : null;
     const contactCard = !isString ? (payload.contactCard || null) : null;
@@ -1804,6 +2272,7 @@ export default function App() {
 
     const targetChat = chatsRef.current.find((c) => c.id === targetChatId);
     const shouldEncrypt = Boolean(targetChat && !targetChat.isSelfChat && !targetChat.isPlacementAlert);
+    const isUserGroup = Boolean(targetChat && targetChat.isGroup && !isCommunityChannel(targetChat));
 
     const newMsg = {
       id: `m_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -1822,6 +2291,7 @@ export default function App() {
       duration: audio_duration,
       mediaUrl: audio_url || image || attachment || null,
       mediaType,
+      mimeType,
       fileName,
       fileSize,
       fileExt,
@@ -1840,11 +2310,11 @@ export default function App() {
       prev.map((c) => (c.id === targetChatId ? { ...c, messages: [...c.messages, newMsg] } : c))
     );
 
-    // Client-side E2EE + Structured Image Envelope ("__NEXO_IMG__:") + Supabase Realtime/DB delivery
+    // Client-side E2EE + Structured Image/File/Chunk Envelopes + Deterministic DM / Group Routing
     if (shouldEncrypt && targetChat) {
       try {
-        let recipientId = targetChat.recipientId || targetChat.id;
-        if (!isValidUUID(recipientId) && targetChat.handle) {
+        let recipientId = isUserGroup ? null : (targetChat.recipientId || targetChat.id);
+        if (!isUserGroup && !isValidUUID(recipientId) && targetChat.handle) {
           try {
             const cleanTarget = normalizeHandle(targetChat.handle);
             const { data } = await supabase
@@ -1858,8 +2328,101 @@ export default function App() {
           } catch {}
         }
 
-        const peerPubJwk = targetChat.e2eePubJwk || peerPubKeysRef.current[recipientId] || null;
-        const seed = [userRef.current?.id || 'local', recipientId].sort().join(':');
+        const dmRoomId = !isUserGroup
+          ? getDmRoomId(userRef.current?.id || userRef.current?.username, recipientId || targetChat.handle)
+          : null;
+        const senderAvatar = userRef.current?.avatar || userRef.current?.avatar_url || null;
+        const groupMeta = isUserGroup
+          ? { group_id: targetChat.id, group_name: targetChat.name }
+          : {};
+
+        // Multi-part chunking for ANY large HD image or file Base64 Data URL (> 220KB)
+        const largeMediaDataUrl =
+          (image && String(image).startsWith('data:') && String(image).length > 220000 ? image : null) ||
+          (!image && (attachment || audio_url) && String(attachment || audio_url).length > 220000
+            ? (attachment || audio_url)
+            : null);
+
+        if (largeMediaDataUrl) {
+          const totalChunks = Math.ceil(largeMediaDataUrl.length / FILE_CHUNK_SIZE);
+          const groupMemberIds = isUserGroup
+            ? (targetChat.members || []).map((m) => m.id).filter((pid) => isValidUUID(pid))
+            : isValidUUID(recipientId)
+            ? [recipientId]
+            : [];
+
+          for (let idx = 0; idx < totalChunks; idx++) {
+            const chunkSlice = largeMediaDataUrl.slice(idx * FILE_CHUNK_SIZE, (idx + 1) * FILE_CHUNK_SIZE);
+            const chunkEnvelope = `__NEXO_CHUNK__:${JSON.stringify({
+              fileId: newMsg.id,
+              kind: image ? 'image' : mediaType || 'document',
+              is_hd: Boolean(is_hd),
+              index: idx,
+              total: totalChunks,
+              name: fileName || (image ? 'Image.jpg' : 'Attachment'),
+              size: fileSize || '',
+              mime: mimeType || (image ? 'image/jpeg' : 'application/octet-stream'),
+              ext: fileExt || (image ? 'JPG' : 'FILE'),
+              mediaType: image ? 'image' : mediaType || 'document',
+              caption: idx === 0 ? text || '' : '',
+              chunk: chunkSlice,
+              dmRoomId,
+              ...groupMeta,
+              sender_id: userRef.current?.id || null,
+              sender_name: userRef.current?.name || null,
+              sender_username: userRef.current?.username || null,
+              sender_avatar: senderAvatar,
+              receiver_id: recipientId,
+              receiver_username: targetChat.handle || null,
+            })}`;
+
+            const chunkWire = {
+              id: `${newMsg.id}_c_${idx}`,
+              sender_id: userRef.current?.id,
+              sender_name: userRef.current?.name,
+              sender_username: userRef.current?.username,
+              sender_avatar: senderAvatar,
+              receiver_id: recipientId,
+              receiver_username: targetChat.handle || null,
+              dmRoomId,
+              ...groupMeta,
+              content: chunkEnvelope,
+              text: chunkEnvelope,
+              status: 'sent',
+              created_at: new Date().toISOString(),
+            };
+
+            nexoDbChannelRef.current?.send({
+              type: 'broadcast',
+              event: 'new-message',
+              payload: chunkWire,
+            });
+            realtimeChannelRef.current?.send({
+              type: 'broadcast',
+              event: 'new-message',
+              payload: chunkWire,
+            });
+
+            if (isValidUUID(userRef.current?.id)) {
+              for (const rid of groupMemberIds) {
+                await supabase
+                  .from('messages')
+                  .insert({
+                    id: `${newMsg.id}_c_${idx}_${rid.slice(0, 4)}`,
+                    sender_id: userRef.current.id,
+                    receiver_id: rid,
+                    content: chunkEnvelope,
+                    status: 'sent',
+                  })
+                  .catch(() => {});
+              }
+            }
+          }
+          return;
+        }
+
+        const peerPubJwk = targetChat.e2eePubJwk || (recipientId ? peerPubKeysRef.current[recipientId] : null) || null;
+        const seed = [userRef.current?.id || 'local', recipientId || targetChat.id].sort().join(':');
         const aesKey = await deriveSharedAESKey(myKeysRef.current?.privateJwk, peerPubJwk, seed);
         const encrypted = await encryptMessageText(text || '', aesKey);
 
@@ -1870,45 +2433,75 @@ export default function App() {
               file_name: fileName || null,
               file_size: fileSize || null,
               caption: text || '',
+              dmRoomId,
+              ...groupMeta,
               sender_id: userRef.current?.id || null,
               sender_name: userRef.current?.name || null,
               sender_username: userRef.current?.username || null,
-              sender_avatar: userRef.current?.avatar || userRef.current?.avatar_url || null,
+              sender_avatar: senderAvatar,
             })}`
           : null;
 
-        const e2eeEnvelope = imgEnvelope || JSON.stringify({
-          __e2ee: true,
-          alg: 'AES-GCM-256',
-          iv: encrypted.iv,
-          ciphertext: encrypted.ciphertext,
-          text: text || '',
-          sender_name: userRef.current?.name,
-          sender_username: userRef.current?.username,
-          sender_avatar: userRef.current?.avatar || userRef.current?.avatar_url || null,
-          audio_url: audio_url || null,
-          audio_duration: audio_duration || null,
-          is_hd,
-          fileName: fileName || null,
-          fileSize: fileSize || null,
-          fileExt: fileExt || null,
-          youtubeVideo: youtubeVideo || null,
-          senderPubJwk: myKeysRef.current?.publicJwk || null,
-        });
+        const fileEnvelope =
+          !image && attachment && String(attachment).startsWith('data:')
+            ? `__NEXO_FILE__:${JSON.stringify({
+                name: fileName || 'Attachment',
+                size: fileSize || '',
+                mime: mimeType || 'application/octet-stream',
+                ext: fileExt || 'FILE',
+                mediaType: mediaType || 'document',
+                dataUrl: attachment,
+                caption: text || '',
+                dmRoomId,
+                ...groupMeta,
+                sender_id: userRef.current?.id || null,
+                sender_name: userRef.current?.name || null,
+                sender_username: userRef.current?.username || null,
+                sender_avatar: senderAvatar,
+              })}`
+            : null;
+
+        const e2eeEnvelope =
+          imgEnvelope ||
+          fileEnvelope ||
+          JSON.stringify({
+            __e2ee: true,
+            alg: 'AES-GCM-256',
+            iv: encrypted.iv,
+            ciphertext: encrypted.ciphertext,
+            text: text || '',
+            dmRoomId,
+            ...groupMeta,
+            sender_name: userRef.current?.name,
+            sender_username: userRef.current?.username,
+            sender_avatar: senderAvatar,
+            audio_url: audio_url || null,
+            audio_duration: audio_duration || null,
+            is_hd,
+            mimeType: mimeType || null,
+            fileName: fileName || null,
+            fileSize: fileSize || null,
+            fileExt: fileExt || null,
+            youtubeVideo: youtubeVideo || null,
+            senderPubJwk: myKeysRef.current?.publicJwk || null,
+          });
 
         const wirePayload = {
           id: newMsg.id,
           sender_id: userRef.current?.id,
           sender_name: userRef.current?.name,
           sender_username: userRef.current?.username,
-          sender_avatar: userRef.current?.avatar || userRef.current?.avatar_url || null,
+          sender_avatar: senderAvatar,
           receiver_id: recipientId,
           receiver_name: targetChat.name || null,
           receiver_username: targetChat.handle || null,
-          text: imgEnvelope || text,
+          dmRoomId,
+          ...groupMeta,
+          text: imgEnvelope || fileEnvelope || text,
           content: e2eeEnvelope,
           media_url: audio_url || image || attachment || null,
           media_type: mediaType || null,
+          mimeType: mimeType || null,
           audio_url: audio_url || null,
           audio_duration: audio_duration || null,
           is_hd,
@@ -1925,17 +2518,42 @@ export default function App() {
           event: 'new-message',
           payload: wirePayload,
         });
+        realtimeChannelRef.current?.send({
+          type: 'broadcast',
+          event: 'new-message',
+          payload: wirePayload,
+        });
 
-        if (isValidUUID(userRef.current?.id) && isValidUUID(recipientId)) {
-          await supabase.from('messages').insert({
-            id: newMsg.id,
-            sender_id: userRef.current.id,
-            receiver_id: recipientId,
-            content: e2eeEnvelope,
-            media_url: audio_url || null,
-            media_type: mediaType || null,
-            status: 'sent',
-          });
+        if (isValidUUID(userRef.current?.id)) {
+          if (isUserGroup) {
+            const memberUuids = (targetChat.members || [])
+              .map((m) => m.id)
+              .filter((pid) => isValidUUID(pid));
+            for (const rid of memberUuids) {
+              await supabase
+                .from('messages')
+                .insert({
+                  id: `${newMsg.id}_${rid.slice(0, 6)}`,
+                  sender_id: userRef.current.id,
+                  receiver_id: rid,
+                  content: e2eeEnvelope,
+                  media_url: audio_url || null,
+                  media_type: mediaType || null,
+                  status: 'sent',
+                })
+                .catch(() => {});
+            }
+          } else if (isValidUUID(recipientId)) {
+            await supabase.from('messages').insert({
+              id: newMsg.id,
+              sender_id: userRef.current.id,
+              receiver_id: recipientId,
+              content: e2eeEnvelope,
+              media_url: audio_url || null,
+              media_type: mediaType || null,
+              status: 'sent',
+            });
+          }
         }
       } catch (err) {
         console.warn('E2EE broadcast warning:', err);
@@ -2116,6 +2734,7 @@ export default function App() {
               activeChatId={activeChatId}
               onSelectChat={handleSelectChat}
               onNewChat={() => setIsNewChatOpen(true)}
+              onNewGroup={() => setIsNewGroupOpen(true)}
               onArchiveChat={handleArchiveChat}
               onUnarchiveChat={handleUnarchiveChat}
               onPinChat={handlePinChat}
@@ -2227,7 +2846,16 @@ export default function App() {
         isOpen={isNewChatOpen}
         onClose={() => setIsNewChatOpen(false)}
         onStartChat={handleStartChatWith}
+        onOpenNewGroup={() => setIsNewGroupOpen(true)}
         currentUser={user}
+      />
+
+      <NewGroupModal
+        isOpen={isNewGroupOpen}
+        onClose={() => setIsNewGroupOpen(false)}
+        currentUser={user}
+        chats={chats}
+        onCreateGroup={handleCreateGroup}
       />
 
       <ScheduledQueueModal
@@ -2250,14 +2878,16 @@ export default function App() {
         }}
       />
 
-      <ConnectedDevicesModal
-        isOpen={isConnectedDevicesOpen}
-        onClose={() => setIsConnectedDevicesOpen(false)}
-        user={user}
-        chats={chats}
-        trustedSenderIds={trustedSenderIds}
-        blockedSenderIds={blockedSenderIds}
-      />
+      <ErrorBoundary compact title="Connected Devices" onReset={() => setIsConnectedDevicesOpen(false)}>
+        <ConnectedDevicesModal
+          isOpen={isConnectedDevicesOpen}
+          onClose={() => setIsConnectedDevicesOpen(false)}
+          user={user}
+          chats={chats}
+          trustedSenderIds={trustedSenderIds}
+          blockedSenderIds={blockedSenderIds}
+        />
+      </ErrorBoundary>
 
       <DeleteMessageModal
         isOpen={Boolean(deletePrompt)}

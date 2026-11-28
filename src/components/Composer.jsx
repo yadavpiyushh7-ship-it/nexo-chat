@@ -65,6 +65,45 @@ function formatExactFileSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function readFileAsBase64DataUrl(file) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
+  });
+}
+
+function decodeBase64DataUrlText(dataUrl) {
+  try {
+    const idx = String(dataUrl || '').indexOf(',');
+    if (idx === -1) return '';
+    const base64 = dataUrl.slice(idx + 1);
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new TextDecoder('utf-8', { fatal: false }).decode(bytes.slice(0, 120000));
+  } catch {
+    return '';
+  }
+}
+
+const TEXT_CODE_EXTS = new Set([
+  'TXT', 'MD', 'CSV', 'JSON', 'CPP', 'C', 'H', 'HPP', 'PY', 'JS', 'JSX',
+  'TS', 'TSX', 'HTML', 'CSS', 'SQL', 'JAVA', 'XML', 'YAML', 'YML', 'SH', 'LOG',
+]);
+
+function classifyPreviewKind(file) {
+  const mime = String(file?.type || '').toLowerCase();
+  const ext = getFileExtension(file?.name || '');
+  if (mime.startsWith('image/') || ['JPG', 'JPEG', 'PNG', 'WEBP', 'GIF'].includes(ext)) return 'image';
+  if (mime.startsWith('video/') || ['MP4', 'WEBM', 'MOV', 'MKV'].includes(ext)) return 'video';
+  if (mime.startsWith('audio/') || ['MP3', 'WAV', 'OGG', 'M4A'].includes(ext)) return 'audio';
+  if (mime === 'application/pdf' || ext === 'PDF') return 'pdf';
+  if (mime.startsWith('text/') || mime === 'application/json' || TEXT_CODE_EXTS.has(ext)) return 'text';
+  return 'document';
+}
+
 function getFileExtension(name) {
   if (!name || !name.includes('.')) return 'FILE';
   return name.split('.').pop().toUpperCase().slice(0, 6);
@@ -72,14 +111,40 @@ function getFileExtension(name) {
 
 function processImageWithCanvas(srcUrl, isHd, options = {}) {
   return new Promise((resolve) => {
+    const hasEdits =
+      Boolean(options.croppedSquare) ||
+      (options.filterMode && options.filterMode !== 'none') ||
+      Boolean(options.overlayText && options.overlayText.trim());
+
     const img = new Image();
     img.onload = () => {
-      const maxDim = isHd ? 3840 : 1280;
-      const quality = isHd ? 0.96 : 0.8;
+      const sWidthOrig = img.width || 1920;
+      const sHeightOrig = img.height || 1080;
+
+      // Preserve crisp original PNG/JPEG Data URL verbatim in HD Mode when <= 2.5 MB, <= 3840px, and unedited
+      if (
+        isHd &&
+        !hasEdits &&
+        typeof srcUrl === 'string' &&
+        srcUrl.startsWith('data:image/') &&
+        srcUrl.length <= 3_400_000 &&
+        sWidthOrig <= 3840 &&
+        sHeightOrig <= 3840
+      ) {
+        return resolve({
+          dataUrl: srcUrl,
+          width: sWidthOrig,
+          height: sHeightOrig,
+          approxSize: formatExactFileSize(Math.round((srcUrl.length * 3) / 4)),
+        });
+      }
+
+      const maxDim = isHd ? 3840 : 1920;
+      const quality = isHd ? 0.94 : 0.88;
       let sx = 0;
       let sy = 0;
-      let sWidth = img.width || 1280;
-      let sHeight = img.height || 720;
+      let sWidth = sWidthOrig;
+      let sHeight = sHeightOrig;
 
       if (options.croppedSquare) {
         const minSide = Math.min(sWidth, sHeight);
@@ -148,10 +213,11 @@ export default function Composer({
   const [imageMeta, setImageMeta] = useState(null);
   const [pendingAttachment, setPendingAttachment] = useState(null);
 
-  // WhatsApp-style Pre-Send "HD" Media Preview & Editor Modal
-  const [hdPreviewModal, setHdPreviewModal] = useState(null); // { items: [{ rawSrc, fileName, isHd, caption, filterMode, croppedSquare, overlayText }], activeIndex }
+  // Universal Pre-Send Media & File Preview Modal State
+  const [hdPreviewModal, setHdPreviewModal] = useState(null);
   const [showOverlayTextBar, setShowOverlayTextBar] = useState(false);
   const [processingHdImage, setProcessingHdImage] = useState(false);
+  const [previewZoom, setPreviewZoom] = useState(false);
 
   // Built-in Code Snippet Composer
   const [showCodeModal, setShowCodeModal] = useState(false);
@@ -323,6 +389,7 @@ export default function Composer({
       quote: replyingTo ? { sender: replyingTo.sender, text: replyingTo.text } : null,
       attachment: pendingAttachment?.fileUrl || null,
       mediaType: pendingAttachment?.type || (imagePreview ? 'image' : null),
+      mimeType: pendingAttachment?.mimeType || (imagePreview ? 'image/jpeg' : null),
       fileName: pendingAttachment?.fileName || imageMeta?.fileName || null,
       fileSize: pendingAttachment?.fileSize || imageMeta?.fileSize || null,
       fileExt: pendingAttachment?.fileExt || imageMeta?.fileExt || null,
@@ -345,69 +412,65 @@ export default function Composer({
     }
   };
 
-  // WhatsApp-style Pre-Send Media Preview & Editor trigger (supports multi-photo + HD toggle)
-  const loadImagesIntoPreviewModal = (files, append = false) => {
-    const imgFiles = Array.from(files || []).filter((f) => f.type?.startsWith('image/'));
-    if (imgFiles.length === 0) return;
+  // Universal Pre-Send File/Media Preview Builder (Images HD default ON, Video, Audio, PDF, Text/Code, Docs)
+  const loadFilesIntoPreviewModal = async (files, append = false) => {
+    const fileList = Array.from(files || []).filter(Boolean);
+    if (fileList.length === 0) return;
 
-    Promise.all(
-      imgFiles.map(
-        (file) =>
-          new Promise((res) => {
-            const reader = new FileReader();
-            reader.onload = () =>
-              res(
-                reader.result
-                  ? {
-                      rawSrc: reader.result,
-                      fileName: file.name || `Image_${Date.now()}.jpg`,
-                      isHd: false,
-                      caption: text || '',
-                      filterMode: 'none',
-                      croppedSquare: false,
-                      overlayText: '',
-                    }
-                  : null
-              );
-            reader.onerror = () => res(null);
-            reader.readAsDataURL(file);
-          })
-      )
-    ).then((loaded) => {
-      const valid = loaded.filter(Boolean);
-      if (valid.length === 0) return;
-      setShowOverlayTextBar(false);
-      setHdPreviewModal((prev) => {
-        if (append && prev?.items?.length) {
-          const nextItems = [...prev.items, ...valid];
-          return { items: nextItems, activeIndex: nextItems.length - valid.length };
-        }
-        return { items: valid, activeIndex: 0 };
-      });
+    const loaded = await Promise.all(
+      fileList.map(async (file) => {
+        const dataUrl = await readFileAsBase64DataUrl(file);
+        if (!dataUrl) return null;
+        const kind = classifyPreviewKind(file);
+        const ext = getFileExtension(file.name);
+        return {
+          kind,
+          rawSrc: dataUrl,
+          fileName: file.name || `File_${Date.now()}`,
+          fileSize: formatExactFileSize(file.size),
+          fileExt: ext,
+          mimeType: file.type || 'application/octet-stream',
+          isHd: kind === 'image',
+          caption: text || '',
+          filterMode: 'none',
+          croppedSquare: false,
+          overlayText: '',
+          previewText: kind === 'text' ? decodeBase64DataUrlText(dataUrl) : '',
+        };
+      })
+    );
+
+    const valid = loaded.filter(Boolean);
+    if (valid.length === 0) return;
+    setShowOverlayTextBar(false);
+    setPreviewZoom(false);
+    setHdPreviewModal((prev) => {
+      if (append && prev?.items?.length) {
+        const nextItems = [...prev.items, ...valid];
+        return { items: nextItems, activeIndex: nextItems.length - valid.length };
+      }
+      return { items: valid, activeIndex: 0 };
     });
   };
 
-  const handlePhotoVideoChange = (e) => {
+  const handlePhotoVideoChange = async (e) => {
     const files = e.target.files;
     if (files?.length) {
-      const firstFile = files[0];
-      const hasImages = Array.from(files).some((f) => f.type?.startsWith('image/'));
-      if (hasImages) {
-        loadImagesIntoPreviewModal(files, false);
-      } else if (firstFile) {
-        const url = URL.createObjectURL(firstFile);
-        setPendingAttachment({
-          type: 'document',
-          fileName: firstFile.name,
-          fileSize: formatExactFileSize(firstFile.size),
-          fileExt: getFileExtension(firstFile.name),
-          fileUrl: url,
-        });
-      }
+      await loadFilesIntoPreviewModal(files, false);
       setShowAttachMenu(false);
     }
     e.target.value = '';
   };
+
+  useEffect(() => {
+    const handleDroppedFiles = async (ev) => {
+      const files = Array.from(ev?.detail?.files || []);
+      if (files.length === 0) return;
+      await loadFilesIntoPreviewModal(files, false);
+    };
+    window.addEventListener('nexo-drop-files', handleDroppedFiles);
+    return () => window.removeEventListener('nexo-drop-files', handleDroppedFiles);
+  }, []);
 
   const handleConfirmSendHdImage = async (e) => {
     e?.preventDefault();
@@ -416,24 +479,42 @@ export default function Composer({
     setProcessingHdImage(true);
     try {
       for (const item of items) {
-        const processed = await processImageWithCanvas(item.rawSrc, item.isHd, {
-          filterMode: item.filterMode,
-          croppedSquare: item.croppedSquare,
-          overlayText: item.overlayText,
-        });
-        await onSendMessage({
-          text: (item.caption || '').trim(),
-          image: processed.dataUrl,
-          mediaUrl: processed.dataUrl,
-          mediaType: 'image',
-          is_hd: Boolean(item.isHd),
-          fileName: item.fileName,
-          fileSize: processed.approxSize || undefined,
-          fileExt: 'JPG',
-        });
+        if (item.kind === 'image') {
+          const processed = await processImageWithCanvas(item.rawSrc, item.isHd, {
+            filterMode: item.filterMode,
+            croppedSquare: item.croppedSquare,
+            overlayText: item.overlayText,
+          });
+          await onSendMessage({
+            text: (item.caption || '').trim(),
+            image: processed.dataUrl,
+            mediaUrl: processed.dataUrl,
+            mediaType: 'image',
+            mimeType: processed.dataUrl.startsWith('data:image/png') ? 'image/png' : 'image/jpeg',
+            is_hd: Boolean(item.isHd),
+            fileName: item.fileName,
+            fileSize: processed.approxSize || item.fileSize || undefined,
+            fileExt: item.fileExt || 'JPG',
+          });
+        } else {
+          const mediaKind =
+            item.kind === 'video' ? 'video' : item.kind === 'audio' ? 'audio' : 'document';
+          await onSendMessage({
+            text: (item.caption || '').trim(),
+            attachment: item.rawSrc,
+            mediaUrl: item.rawSrc,
+            mediaType: mediaKind,
+            mimeType: item.mimeType || 'application/octet-stream',
+            fileName: item.fileName,
+            fileSize: item.fileSize,
+            fileExt: item.fileExt,
+            isUncompressed: true,
+          });
+        }
       }
       setHdPreviewModal(null);
       setShowOverlayTextBar(false);
+      setPreviewZoom(false);
       setText('');
       if (onCancelReply) onCancelReply();
     } finally {
@@ -464,34 +545,20 @@ export default function Composer({
     }, 10);
   };
 
-  // Uncompressed File & Code (.cpp, .py, .pdf, .zip, etc.) Upload
-  const handleDocumentChange = (e) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const url = URL.createObjectURL(file);
-      setPendingAttachment({
-        type: 'document',
-        fileName: file.name,
-        fileSize: formatExactFileSize(file.size),
-        fileExt: getFileExtension(file.name),
-        fileUrl: url
-      });
+  // Open Universal Pre-Send Preview Window for Documents, Archives, Code & Audio
+  const handleDocumentChange = async (e) => {
+    const files = e.target.files;
+    if (files?.length) {
+      await loadFilesIntoPreviewModal(files, false);
       setShowAttachMenu(false);
     }
     e.target.value = '';
   };
 
-  const handleAudioChange = (e) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const url = URL.createObjectURL(file);
-      setPendingAttachment({
-        type: 'audio',
-        fileName: file.name,
-        fileSize: formatExactFileSize(file.size),
-        fileExt: getFileExtension(file.name),
-        fileUrl: url
-      });
+  const handleAudioChange = async (e) => {
+    const files = e.target.files;
+    if (files?.length) {
+      await loadFilesIntoPreviewModal(files, false);
       setShowAttachMenu(false);
     }
     e.target.value = '';
@@ -598,27 +665,28 @@ export default function Composer({
         )}
       </div>
 
-      {/* Hidden File Inputs (Uncompressed High-Res & Code Files Supported) */}
+      {/* Hidden File Inputs (Universal Pre-Send Preview Supported Across All Types) */}
       <input type="file" accept="image/*,video/*" multiple ref={photoInputRef} onChange={handlePhotoVideoChange} className="hidden" />
       <input
         type="file"
-        accept="image/*"
+        accept="*/*"
         multiple
         ref={addMorePhotoRef}
-        onChange={(e) => {
-          if (e.target.files?.length) loadImagesIntoPreviewModal(e.target.files, true);
+        onChange={async (e) => {
+          if (e.target.files?.length) await loadFilesIntoPreviewModal(e.target.files, true);
           e.target.value = '';
         }}
         className="hidden"
       />
       <input
         type="file"
-        accept=".cpp,.c,.h,.py,.js,.jsx,.ts,.tsx,.sql,.java,.pdf,.zip,.rar,.doc,.docx,.txt,.ppt,.pptx,.md,.json,.csv"
+        accept="image/*,.pdf,.docx,.doc,.txt,.xlsx,.pptx,.csv,.mp3,.wav,.ogg,.mp4,.webm,.zip,*/*"
+        multiple
         ref={docInputRef}
         onChange={handleDocumentChange}
         className="hidden"
       />
-      <input type="file" accept="audio/*" ref={audioInputRef} onChange={handleAudioChange} className="hidden" />
+      <input type="file" accept="audio/*" multiple ref={audioInputRef} onChange={handleAudioChange} className="hidden" />
 
       {/* 3. COMPACT ATTACHMENT POPUP */}
       {showAttachMenu && (
@@ -630,7 +698,7 @@ export default function Composer({
             {[
               {
                 id: 'doc',
-                label: 'Code & Files (.cpp, .py, .pdf, .zip)',
+                label: 'Documents & Files (PDF, DOCX, ZIP, All)',
                 color: 'bg-[#7f66ff]',
                 icon: FileText,
                 action: () => docInputRef.current?.click(),
@@ -1106,13 +1174,18 @@ export default function Composer({
             setHdPreviewModal({
               items: [
                 {
+                  kind: 'image',
                   rawSrc: capturedUrl,
                   fileName: `Camera_${Date.now()}.jpg`,
-                  isHd: false,
+                  fileSize: '',
+                  fileExt: 'JPG',
+                  mimeType: 'image/jpeg',
+                  isHd: true,
                   caption: text || '',
                   filterMode: 'none',
                   croppedSquare: false,
                   overlayText: '',
+                  previewText: '',
                 },
               ],
               activeIndex: 0,
@@ -1122,11 +1195,12 @@ export default function Composer({
         />
       )}
 
-      {/* WhatsApp-Style Inline Media Preview & Editor Modal with "HD" Toggle */}
+      {/* Universal Pre-Send Media & File Preview Modal (Images HD/SD, Video, Audio, PDF, Text/Code, Docs/Archives) */}
       {hdPreviewModal && hdPreviewModal.items?.length > 0 && (() => {
         const items = hdPreviewModal.items;
         const activeIdx = Math.min(hdPreviewModal.activeIndex || 0, items.length - 1);
         const activeItem = items[activeIdx];
+        const isImgItem = activeItem.kind === 'image' || !activeItem.kind;
         const updateActiveItem = (patch) => {
           setHdPreviewModal((prev) => ({
             ...prev,
@@ -1145,7 +1219,7 @@ export default function Composer({
 
         return (
           <div className="fixed inset-0 z-50 flex flex-col bg-[#0b141a] text-[#e9edef] animate-fadeIn">
-            {/* Top Editor Toolbar */}
+            {/* Top Preview Toolbar */}
             <div className="px-4 py-3 bg-[#111b21] border-b border-[#222e35] flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <button
@@ -1153,6 +1227,7 @@ export default function Composer({
                   onClick={() => {
                     setHdPreviewModal(null);
                     setShowOverlayTextBar(false);
+                    setPreviewZoom(false);
                   }}
                   className="p-2 rounded-full hover:bg-[#202c33] text-[#aebac1] hover:text-white cursor-pointer"
                   title="Close"
@@ -1164,97 +1239,82 @@ export default function Composer({
                     {activeItem.fileName}
                   </span>
                   <span className="font-numeric text-[11px] text-[#8696a0]">
-                    {activeItem.isHd
-                      ? 'HD Mode ON • Max 3840px (4K) @ 96% quality'
-                      : 'Standard Mode • Max 1280px @ 80% quality'}
+                    {isImgItem
+                      ? activeItem.isHd
+                        ? 'HD Quality ON • Up to 3840px (4K) @ 94%'
+                        : 'Standard Quality • Max 1920px @ 88%'
+                      : `${activeItem.fileExt || 'FILE'}${activeItem.fileSize ? ` • ${activeItem.fileSize}` : ''}`}
                   </span>
                 </div>
               </div>
 
               <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
-                {/* HD Toggle */}
-                <button
-                  type="button"
-                  onClick={() => updateActiveItem({ isHd: !activeItem.isHd })}
-                  className={`px-3 py-1.5 rounded-full text-[12px] font-bold border flex items-center gap-1 cursor-pointer ${
-                    activeItem.isHd
-                      ? 'bg-[#00a884] border-[#00a884] text-white'
-                      : 'bg-[#202c33] border-[#222e35] text-[#aebac1] hover:text-white'
-                  }`}
-                  title="Toggle HD (4K) Quality"
-                >
-                  <span className="font-numeric">HD</span>
-                </button>
+                {isImgItem && (
+                  <>
+                    {/* HD vs SD Toggle Pill */}
+                    <button
+                      type="button"
+                      onClick={() => updateActiveItem({ isHd: !activeItem.isHd })}
+                      className={`px-3 py-1.5 rounded-full text-[12px] font-bold border flex items-center gap-1 cursor-pointer transition-colors ${
+                        activeItem.isHd
+                          ? 'bg-[#00a884] border-[#00a884] text-white shadow-sm'
+                          : 'bg-[#202c33] border-[#222e35] text-[#aebac1] hover:text-white'
+                      }`}
+                      title="Toggle HD (4K) vs SD Quality"
+                    >
+                      <span className="font-numeric">{activeItem.isHd ? 'HD' : 'SD'}</span>
+                    </button>
 
-                {/* Crop 1:1 / Original Toggle */}
-                <button
-                  type="button"
-                  onClick={() => updateActiveItem({ croppedSquare: !activeItem.croppedSquare })}
-                  className={`p-2 rounded-full border cursor-pointer ${
-                    activeItem.croppedSquare
-                      ? 'bg-[#005c4b] border-[#00a884] text-white'
-                      : 'bg-[#202c33] border-[#222e35] text-[#aebac1] hover:text-white'
-                  }`}
-                  title="Crop (Square / Original)"
-                >
-                  <Crop className="w-4 h-4" />
-                </button>
+                    {/* Crop 1:1 / Original Toggle */}
+                    <button
+                      type="button"
+                      onClick={() => updateActiveItem({ croppedSquare: !activeItem.croppedSquare })}
+                      className={`p-2 rounded-full border cursor-pointer ${
+                        activeItem.croppedSquare
+                          ? 'bg-[#005c4b] border-[#00a884] text-white'
+                          : 'bg-[#202c33] border-[#222e35] text-[#aebac1] hover:text-white'
+                      }`}
+                      title="Crop (Square / Original)"
+                    >
+                      <Crop className="w-4 h-4" />
+                    </button>
 
-                {/* Filter Cycle */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextIdx = (filterOrder.indexOf(activeItem.filterMode || 'none') + 1) % filterOrder.length;
-                    updateActiveItem({ filterMode: filterOrder[nextIdx] });
-                  }}
-                  className={`p-2 rounded-full border cursor-pointer ${
-                    activeItem.filterMode && activeItem.filterMode !== 'none'
-                      ? 'bg-[#005c4b] border-[#00a884] text-white'
-                      : 'bg-[#202c33] border-[#222e35] text-[#aebac1] hover:text-white'
-                  }`}
-                  title={`Filter (${activeItem.filterMode || 'none'})`}
-                >
-                  <SlidersHorizontal className="w-4 h-4" />
-                </button>
+                    {/* Filter Cycle */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextIdx = (filterOrder.indexOf(activeItem.filterMode || 'none') + 1) % filterOrder.length;
+                        updateActiveItem({ filterMode: filterOrder[nextIdx] });
+                      }}
+                      className={`p-2 rounded-full border cursor-pointer ${
+                        activeItem.filterMode && activeItem.filterMode !== 'none'
+                          ? 'bg-[#005c4b] border-[#00a884] text-white'
+                          : 'bg-[#202c33] border-[#222e35] text-[#aebac1] hover:text-white'
+                      }`}
+                      title={`Filter (${activeItem.filterMode || 'none'})`}
+                    >
+                      <SlidersHorizontal className="w-4 h-4" />
+                    </button>
 
-                {/* Text Overlay Toggle */}
-                <button
-                  type="button"
-                  onClick={() => setShowOverlayTextBar((v) => !v)}
-                  className={`p-2 rounded-full border cursor-pointer ${
-                    showOverlayTextBar || activeItem.overlayText
-                      ? 'bg-[#005c4b] border-[#00a884] text-white'
-                      : 'bg-[#202c33] border-[#222e35] text-[#aebac1] hover:text-white'
-                  }`}
-                  title="Add Image Label Text"
-                >
-                  <Type className="w-4 h-4" />
-                </button>
-
-                {/* Download Processed Preview ("Done") */}
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const processed = await processImageWithCanvas(activeItem.rawSrc, activeItem.isHd, {
-                      filterMode: activeItem.filterMode,
-                      croppedSquare: activeItem.croppedSquare,
-                      overlayText: activeItem.overlayText,
-                    });
-                    const a = document.createElement('a');
-                    a.href = processed.dataUrl;
-                    a.download = activeItem.fileName || 'Nexo_Media.jpg';
-                    a.click();
-                  }}
-                  className="hidden sm:inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#202c33] hover:bg-[#2a3942] border border-[#222e35] text-[12px] font-medium text-[#e9edef] cursor-pointer"
-                  title="Download Preview"
-                >
-                  <Download className="w-3.5 h-3.5 text-[#00a884]" />
-                  <span>Done</span>
-                </button>
+                    {/* Text Overlay Toggle */}
+                    <button
+                      type="button"
+                      onClick={() => setShowOverlayTextBar((v) => !v)}
+                      className={`p-2 rounded-full border cursor-pointer ${
+                        showOverlayTextBar || activeItem.overlayText
+                          ? 'bg-[#005c4b] border-[#00a884] text-white'
+                          : 'bg-[#202c33] border-[#222e35] text-[#aebac1] hover:text-white'
+                      }`}
+                      title="Add Image Label Text"
+                    >
+                      <Type className="w-4 h-4" />
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 
-            {showOverlayTextBar && (
+            {isImgItem && showOverlayTextBar && (
               <div className="px-4 py-2 bg-[#111b21] border-b border-[#222e35] flex items-center justify-center">
                 <input
                   type="text"
@@ -1266,44 +1326,127 @@ export default function Composer({
               </div>
             )}
 
-            {/* Centered Crisp Image Stage */}
-            <div className="flex-1 flex items-center justify-center p-4 overflow-hidden relative">
-              <div className="relative max-h-full max-w-full flex items-center justify-center">
-                <img
-                  src={activeItem.rawSrc}
-                  alt="Media preview"
-                  style={{ filter: filterCss }}
-                  className={`rounded-xl border border-[#222e35] transition-all ${
-                    activeItem.croppedSquare
-                      ? 'w-[min(70vh,86vw)] h-[min(70vh,86vw)] object-cover'
-                      : 'max-h-[66vh] max-w-[92vw] object-contain'
-                  }`}
-                />
-                {activeItem.overlayText && (
-                  <div className="absolute bottom-3 left-3 right-3 bg-black/60 text-white text-center py-1.5 px-3 rounded-lg text-[13.5px] font-semibold">
-                    {activeItem.overlayText}
+            {/* Center Live Preview Area (Supports All File Types) */}
+            <div className="flex-1 flex items-center justify-center p-4 overflow-auto relative">
+              {isImgItem && (
+                <div className="relative max-h-full max-w-full flex items-center justify-center">
+                  <img
+                    src={activeItem.rawSrc}
+                    alt="Media preview"
+                    onClick={() => setPreviewZoom((z) => !z)}
+                    style={{
+                      filter: filterCss,
+                      transform: previewZoom ? 'scale(1.6)' : 'scale(1)',
+                    }}
+                    className={`rounded-xl border border-[#222e35] transition-all duration-200 ${
+                      previewZoom ? 'cursor-zoom-out' : 'cursor-zoom-in'
+                    } ${
+                      activeItem.croppedSquare
+                        ? 'w-[min(70vh,86vw)] h-[min(70vh,86vw)] object-cover'
+                        : 'max-h-[66vh] max-w-[92vw] object-contain'
+                    }`}
+                  />
+                  {activeItem.overlayText && (
+                    <div className="absolute bottom-3 left-3 right-3 bg-black/60 text-white text-center py-1.5 px-3 rounded-lg text-[13.5px] font-semibold">
+                      {activeItem.overlayText}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeItem.kind === 'video' && (
+                <div className="w-full max-w-2xl rounded-2xl overflow-hidden bg-black border border-[#222e35] shadow-2xl">
+                  <video
+                    controls
+                    playsInline
+                    src={activeItem.rawSrc}
+                    className="w-full max-h-[66vh] object-contain"
+                  />
+                </div>
+              )}
+
+              {activeItem.kind === 'audio' && (
+                <div className="w-full max-w-md p-6 rounded-2xl bg-[#111b21] border border-[#222e35] shadow-2xl space-y-4 text-center">
+                  <div className="w-16 h-16 rounded-2xl bg-[#ff8000]/20 text-[#ff8000] flex items-center justify-center mx-auto">
+                    <Headphones className="w-8 h-8" />
                   </div>
-                )}
-              </div>
+                  <div>
+                    <h4 className="text-[15.5px] font-bold text-white truncate">{activeItem.fileName}</h4>
+                    <p className="text-[12px] text-[#8696a0] font-numeric mt-0.5">
+                      {activeItem.fileExt} • {activeItem.fileSize}
+                    </p>
+                  </div>
+                  <audio controls src={activeItem.rawSrc} className="w-full" />
+                </div>
+              )}
+
+              {activeItem.kind === 'pdf' && (
+                <div className="w-full max-w-3xl h-[66vh] rounded-2xl overflow-hidden bg-white border border-[#222e35] shadow-2xl">
+                  <iframe
+                    src={activeItem.rawSrc}
+                    title={activeItem.fileName}
+                    className="w-full h-full border-0"
+                  />
+                </div>
+              )}
+
+              {activeItem.kind === 'text' && (
+                <div className="w-full max-w-3xl max-h-[66vh] rounded-2xl bg-[#0d1117] border border-white/10 shadow-2xl flex flex-col overflow-hidden">
+                  <div className="px-4 py-2 bg-[#161b22] border-b border-white/10 flex items-center justify-between text-[12px] text-slate-300">
+                    <span className="font-semibold truncate">{activeItem.fileName}</span>
+                    <span className="font-numeric text-slate-400">{activeItem.fileExt} • {activeItem.fileSize}</span>
+                  </div>
+                  <pre className="p-4 text-[12.5px] font-mono text-slate-200 overflow-auto whitespace-pre-wrap break-words leading-relaxed select-text">
+                    {activeItem.previewText || 'Preview ready'}
+                  </pre>
+                </div>
+              )}
+
+              {activeItem.kind === 'document' && (
+                <div className="w-full max-w-md p-6 rounded-2xl bg-[#111b21] border border-[#222e35] shadow-2xl text-center space-y-4">
+                  <div className="w-20 h-20 rounded-2xl bg-[#7f66ff] text-white font-extrabold text-[18px] tracking-wider flex items-center justify-center mx-auto shadow-lg">
+                    {activeItem.fileExt || 'FILE'}
+                  </div>
+                  <div className="space-y-1">
+                    <h4 className="text-[16px] font-bold text-white break-words">
+                      {activeItem.fileName}
+                    </h4>
+                    <p className="text-[13px] text-[#8696a0] font-numeric">
+                      {activeItem.fileExt} • {activeItem.fileSize || 'Document'}
+                    </p>
+                  </div>
+                  <p className="text-[12px] text-[#667781]">
+                    Ready to send securely across devices.
+                  </p>
+                </div>
+              )}
             </div>
 
-            {/* Bottom Thumbnail Strip + Caption + Emerald Send Button */}
+            {/* Bottom Multi-File Thumbnail Strip + Caption + Emerald Send Button */}
             <form
               onSubmit={handleConfirmSendHdImage}
               className="p-3 sm:p-4 bg-[#111b21] border-t border-[#222e35] space-y-3"
             >
-              {/* Thumbnail Strip with + Add */}
               <div className="flex items-center justify-center gap-2 overflow-x-auto no-scrollbar py-0.5">
                 {items.map((item, idx) => (
                   <div key={idx} className="relative flex-shrink-0">
                     <button
                       type="button"
-                      onClick={() => setHdPreviewModal((prev) => ({ ...prev, activeIndex: idx }))}
-                      className={`w-12 h-12 rounded-lg overflow-hidden border-2 cursor-pointer block ${
+                      onClick={() => {
+                        setPreviewZoom(false);
+                        setHdPreviewModal((prev) => ({ ...prev, activeIndex: idx }));
+                      }}
+                      className={`w-12 h-12 rounded-lg overflow-hidden border-2 cursor-pointer flex items-center justify-center bg-[#202c33] ${
                         idx === activeIdx ? 'border-[#00a884]' : 'border-[#222e35] opacity-65 hover:opacity-100'
                       }`}
                     >
-                      <img src={item.rawSrc} alt={item.fileName} className="w-full h-full object-cover" />
+                      {item.kind === 'image' ? (
+                        <img src={item.rawSrc} alt={item.fileName} className="w-full h-full object-cover" />
+                      ) : (
+                        <span className="text-[10px] font-bold text-white px-1 truncate">
+                          {item.fileExt || 'FILE'}
+                        </span>
+                      )}
                     </button>
                     {items.length > 1 && (
                       <button
@@ -1327,7 +1470,7 @@ export default function Composer({
                   type="button"
                   onClick={() => addMorePhotoRef.current?.click()}
                   className="w-12 h-12 rounded-lg bg-[#202c33] hover:bg-[#2a3942] border border-[#222e35] text-[#aebac1] hover:text-white flex items-center justify-center flex-shrink-0 cursor-pointer"
-                  title="Add more images"
+                  title="Add more files"
                 >
                   <Plus className="w-5 h-5" />
                 </button>
@@ -1345,7 +1488,7 @@ export default function Composer({
                   type="submit"
                   disabled={processingHdImage}
                   className="w-12 h-12 rounded-full bg-[#00a884] hover:bg-[#008f6f] disabled:opacity-60 text-white flex items-center justify-center cursor-pointer flex-shrink-0"
-                  title="Send Media"
+                  title="Send"
                 >
                   {processingHdImage ? (
                     <Loader2 className="w-5 h-5 animate-spin" />
