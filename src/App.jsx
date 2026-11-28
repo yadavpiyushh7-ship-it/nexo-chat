@@ -300,7 +300,10 @@ export default function App() {
 
   const userRef = useRef(user);
   const activeChatIdRef = useRef(activeChatId);
+  const activeNavTabRef = useRef(activeNavTab);
   const chatsRef = useRef(chats);
+  const [draftText, setDraftText] = useState('');
+  const draftTextRef = useRef('');
   const myKeysRef = useRef(null);
   const peerPubKeysRef = useRef({});
   const realtimeChannelRef = useRef(null);
@@ -322,8 +325,22 @@ export default function App() {
   }, [activeChatId]);
 
   useEffect(() => {
+    activeNavTabRef.current = activeNavTab;
+  }, [activeNavTab]);
+
+  useEffect(() => {
     chatsRef.current = chats;
   }, [chats]);
+
+  useEffect(() => {
+    const onDraftChange = (e) => {
+      const next = typeof e?.detail?.text === 'string' ? e.detail.text : '';
+      draftTextRef.current = next;
+      setDraftText(next);
+    };
+    window.addEventListener('nexo-draft-change', onDraftChange);
+    return () => window.removeEventListener('nexo-draft-change', onDraftChange);
+  }, []);
 
   const showToast = (msg) => {
     setAppToast(msg);
@@ -347,12 +364,13 @@ export default function App() {
     setIsSettingsOpen(false);
   };
 
-  // Silent Direct Entry for Dynamic QR Pairing (?pair=<pair_id>&host=/?link_token=) & ?connect=<username>
+  // Silent Direct Entry for Dynamic QR Pairing (?pair=<pair_id>&host_id=<uid>&host=<username>) & ?connect=<username>
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     const pairToken = params.get('pair') || params.get('link_token') || params.get('pair_session');
     const hostHandleParam = params.get('host') || '';
+    const hostIdParam = params.get('host_id') || '';
     const connectParam = params.get('connect');
 
     if (pairToken) {
@@ -363,6 +381,19 @@ export default function App() {
         localStorage.setItem('nexo_linked_device_id', myDeviceId);
         localStorage.setItem('nexo_linked_session_token', pairToken);
         if (hostHandleParam) localStorage.setItem('nexo_linked_host', hostHandleParam);
+        if (hostIdParam) localStorage.setItem('nexo_linked_host_id', hostIdParam);
+        const scopedKey = hostIdParam || hostHandleParam;
+        if (scopedKey) {
+          localStorage.setItem(
+            `nexo_linked_session_${scopedKey}`,
+            JSON.stringify({
+              pair_id: pairToken,
+              host_id: hostIdParam,
+              host_username: hostHandleParam,
+              device_id: myDeviceId,
+            })
+          );
+        }
       } catch {}
 
       try {
@@ -370,6 +401,7 @@ export default function App() {
           event: 'pair_request',
           pair_id: pairToken,
           linkToken: pairToken,
+          host_id: hostIdParam,
           host_username: hostHandleParam,
           device_id: myDeviceId,
           device_label: isMobile ? 'Mobile Browser • Linked' : 'Web Browser • Linked',
@@ -505,22 +537,99 @@ export default function App() {
 
       if (matchesId || matchesToken) {
         try {
+          const prevHostId = localStorage.getItem('nexo_linked_host_id');
           localStorage.removeItem('nexo_linked_device_id');
           localStorage.removeItem('nexo_linked_session_token');
           localStorage.removeItem('nexo_linked_devices');
           localStorage.removeItem('nexo_linked_host');
+          localStorage.removeItem('nexo_linked_host_id');
+          if (prevHostId) {
+            localStorage.removeItem(`nexo_linked_devices_${prevHostId}`);
+            localStorage.removeItem(`nexo_linked_session_${prevHostId}`);
+          }
         } catch {}
         setLoggedOutFromPrimary(true);
         showToast('Logged out from primary device');
       }
     };
 
+    const applyLinkedSyncState = (payload) => {
+      const myPairToken = localStorage.getItem('nexo_linked_session_token');
+      const myDeviceId = localStorage.getItem('nexo_linked_device_id');
+      const myHostId = localStorage.getItem('nexo_linked_host_id');
+      if (!myPairToken) return;
+      if (
+        payload?.pair_id !== myPairToken &&
+        payload?.target_device_id !== myDeviceId
+      ) {
+        return;
+      }
+      if (myHostId && payload?.host_id && payload.host_id !== myHostId) {
+        return;
+      }
+      if (payload.user) {
+        setUser((prev) => ({ ...prev, ...payload.user }));
+        try {
+          localStorage.setItem('nexo_user', JSON.stringify(payload.user));
+          localStorage.setItem('nexo_user_profile', JSON.stringify(payload.user));
+          if (payload.user.id) localStorage.setItem('nexo_user_id', payload.user.id);
+          const scopedHost = payload.host_id || payload.user.id || myHostId;
+          if (scopedHost) {
+            localStorage.setItem(
+              `nexo_linked_session_${scopedHost}`,
+              JSON.stringify({
+                pair_id: myPairToken,
+                host_id: scopedHost,
+                host_username: payload.user.username || '',
+                device_id: myDeviceId,
+                syncedAt: payload.syncedAt || new Date().toISOString(),
+              })
+            );
+          }
+        } catch {}
+      }
+      if (Array.isArray(payload.chats) && payload.chats.length > 0) {
+        setChats(payload.chats);
+      }
+      if (Array.isArray(payload.trustedSenderIds)) {
+        setTrustedSenderIds(payload.trustedSenderIds);
+      }
+      if (Array.isArray(payload.blockedSenderIds)) {
+        setBlockedSenderIds(payload.blockedSenderIds);
+      }
+      const resume = payload.resumeState || {};
+      if (resume.activeTab) {
+        setActiveNavTab(resume.activeTab);
+      } else {
+        setActiveNavTab('chats');
+      }
+      if (resume.activeChatId) {
+        setActiveChatId(resume.activeChatId);
+        setMobilePane('chat');
+        if (resume.draftText) {
+          setTimeout(() => {
+            window.dispatchEvent(
+              new CustomEvent('nexo-apply-draft', {
+                detail: { chatId: resume.activeChatId, text: resume.draftText },
+              })
+            );
+          }, 250);
+        }
+      } else {
+        setMobilePane('list');
+      }
+      showToast(`Synced with ${payload.user?.name || 'Host'} (${payload.user?.username || 'Nexo'})`);
+    };
+
     const syncChannel = supabase.channel('nexo-device-sync');
     syncChannel
       .on('broadcast', { event: 'pair_request' }, ({ payload }) => {
-        const hostMatch =
+        const hostId = userRef.current?.id || 'local_user';
+        const hostIdMatches = !payload?.host_id || payload.host_id === hostId;
+        const hostHandleMatches =
           !payload?.host_username ||
           normalizeHandle(payload.host_username) === normalizeHandle(userRef.current?.username);
+        const hostMatch = payload?.host_id ? hostIdMatches : hostHandleMatches;
         const myLinkedToken = localStorage.getItem('nexo_linked_session_token');
         // Primary Host registers device & responds with live state snapshot
         if (hostMatch && !myLinkedToken) {
@@ -528,18 +637,20 @@ export default function App() {
             id: payload?.device_id || `dev_${Date.now()}`,
             pairId: payload?.pair_id,
             linkToken: payload?.pair_id,
-            os: 'Mobile Browser • Linked',
+            hostId,
+            os: payload?.device_label || 'Mobile Browser • Linked',
             isCurrent: false,
             status: 'Active now',
             location: 'Synced via Realtime QR',
-            isMobile: true,
+            isMobile: payload?.isMobile !== false,
             lastActive: 'Just now',
           };
           try {
-            const existing = JSON.parse(localStorage.getItem('nexo_linked_devices') || '[]');
+            const storageKey = `nexo_linked_devices_${hostId}`;
+            const existing = JSON.parse(localStorage.getItem(storageKey) || '[]');
             const updated = [devObj, ...existing.filter((d) => d.id !== devObj.id)];
-            localStorage.setItem('nexo_linked_devices', JSON.stringify(updated));
-            window.dispatchEvent(new CustomEvent('nexo-linked-devices-updated'));
+            localStorage.setItem(storageKey, JSON.stringify(updated));
+            window.dispatchEvent(new CustomEvent('nexo-linked-devices-updated', { detail: { hostId } }));
           } catch {}
 
           syncChannel.send({
@@ -547,46 +658,25 @@ export default function App() {
             event: 'sync_state',
             payload: {
               pair_id: payload?.pair_id,
+              host_id: hostId,
               target_device_id: devObj.id,
               user: userRef.current,
               chats: chatsRef.current,
               trustedSenderIds: trustedSenderIdsRef.current,
               blockedSenderIds: blockedSenderIdsRef.current,
+              resumeState: {
+                activeTab: activeNavTabRef.current || 'chats',
+                activeChatId: activeChatIdRef.current || null,
+                activeChatName: chatsRef.current.find((c) => c.id === activeChatIdRef.current)?.name || '',
+                draftText: draftTextRef.current || '',
+              },
               syncedAt: new Date().toISOString(),
             },
           });
         }
       })
       .on('broadcast', { event: 'sync_state' }, ({ payload }) => {
-        const myPairToken = localStorage.getItem('nexo_linked_session_token');
-        const myDeviceId = localStorage.getItem('nexo_linked_device_id');
-        if (!myPairToken) return;
-        if (
-          payload?.pair_id !== myPairToken &&
-          payload?.target_device_id !== myDeviceId
-        ) {
-          return;
-        }
-        if (payload.user) {
-          setUser((prev) => ({ ...prev, ...payload.user }));
-          try {
-            localStorage.setItem('nexo_user', JSON.stringify(payload.user));
-            localStorage.setItem('nexo_user_profile', JSON.stringify(payload.user));
-            if (payload.user.id) localStorage.setItem('nexo_user_id', payload.user.id);
-          } catch {}
-        }
-        if (Array.isArray(payload.chats) && payload.chats.length > 0) {
-          setChats(payload.chats);
-        }
-        if (Array.isArray(payload.trustedSenderIds)) {
-          setTrustedSenderIds(payload.trustedSenderIds);
-        }
-        if (Array.isArray(payload.blockedSenderIds)) {
-          setBlockedSenderIds(payload.blockedSenderIds);
-        }
-        setActiveNavTab('chats');
-        setMobilePane('list');
-        showToast(`Synced with ${payload.user?.name || 'Host'} (${payload.user?.username || 'Nexo'})`);
+        applyLinkedSyncState(payload);
       })
       .on('broadcast', { event: 'revoke_device' }, ({ payload }) => {
         handleRemoteRevoke(payload);
@@ -597,21 +687,7 @@ export default function App() {
       const detail = e?.detail;
       if (!detail) return;
       if (detail.event === 'sync_state') {
-        const myPairToken = localStorage.getItem('nexo_linked_session_token');
-        const myDeviceId = localStorage.getItem('nexo_linked_device_id');
-        if (!myPairToken) return;
-        if (detail.pair_id !== myPairToken && detail.target_device_id !== myDeviceId) return;
-        if (detail.user) {
-          setUser((prev) => ({ ...prev, ...detail.user }));
-          try {
-            localStorage.setItem('nexo_user', JSON.stringify(detail.user));
-            localStorage.setItem('nexo_user_profile', JSON.stringify(detail.user));
-            if (detail.user.id) localStorage.setItem('nexo_user_id', detail.user.id);
-          } catch {}
-        }
-        if (Array.isArray(detail.chats) && detail.chats.length > 0) setChats(detail.chats);
-        setActiveNavTab('chats');
-        setMobilePane('list');
+        applyLinkedSyncState(detail);
       } else if (detail.event === 'revoke_device') {
         handleRemoteRevoke(detail);
       }
@@ -907,6 +983,8 @@ export default function App() {
               avatar: grp.avatar || null,
               isGroup: true,
               isCommunity: false,
+              creatorId: grp.creator_id || null,
+              admins: Array.isArray(grp.admins) ? grp.admins : (grp.creator_id ? [grp.creator_id] : []),
               members: grp.members || [],
               folder: 'groups',
               status: 'accepted',
@@ -927,6 +1005,135 @@ export default function App() {
             };
             return [prev[0], syncedGroup, ...prev.slice(1)];
           });
+        }
+      } catch {}
+      return;
+    }
+
+    if (maybeCtrlContent.startsWith('__NEXO_GROUP_UPDATE__:')) {
+      try {
+        const upd = JSON.parse(maybeCtrlContent.slice('__NEXO_GROUP_UPDATE__:'.length));
+        if (upd?.group_id) {
+          setChats((prev) => {
+            const exists = prev.some((c) => c.id === upd.group_id);
+            const myNorm = currentHandleNormalized;
+            if (upd.exited_member_id === currentUserId) {
+              return prev.filter((c) => c.id !== upd.group_id);
+            }
+            const amMember =
+              upd.creator_id === currentUserId ||
+              (Array.isArray(upd.admins) && upd.admins.includes(currentUserId)) ||
+              (Array.isArray(upd.members) &&
+                upd.members.some(
+                  (m) => m.id === currentUserId || (myNorm && normalizeHandle(m.handle) === myNorm)
+                ));
+
+            if (exists) {
+              return prev.map((c) => {
+                if (c.id !== upd.group_id) return c;
+                const nextMembers = Array.isArray(upd.members) ? upd.members : c.members;
+                const nextAdmins = Array.isArray(upd.admins) ? upd.admins : c.admins;
+                const hasSysMsg =
+                  upd.event_id && c.messages.some((m) => m.id === upd.event_id);
+                return {
+                  ...c,
+                  name: upd.name !== undefined ? upd.name : c.name,
+                  bio: upd.bio !== undefined ? upd.bio : c.bio,
+                  members: nextMembers,
+                  admins: nextAdmins,
+                  lastSeen: Array.isArray(nextMembers)
+                    ? `${nextMembers.length + 1} participants`
+                    : c.lastSeen,
+                  messages:
+                    upd.system_text && !hasSysMsg
+                      ? [
+                          ...c.messages,
+                          {
+                            id: upd.event_id || `m_grp_upd_${Date.now()}`,
+                            isSender: false,
+                            senderName: 'Group Info',
+                            text: upd.system_text,
+                            time: new Date()
+                              .toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true })
+                              .toLowerCase(),
+                            read: activeChatIdRef.current === upd.group_id,
+                          },
+                        ]
+                      : c.messages,
+                };
+              });
+            }
+
+            if (amMember) {
+              const joinedGroup = {
+                id: upd.group_id,
+                name: upd.name || 'Nexo Group',
+                handle:
+                  upd.handle ||
+                  `@${String(upd.name || 'group').toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+                avatar: upd.avatar || null,
+                isGroup: true,
+                isCommunity: false,
+                creatorId: upd.creator_id || null,
+                admins: Array.isArray(upd.admins)
+                  ? upd.admins
+                  : upd.creator_id
+                  ? [upd.creator_id]
+                  : [],
+                members: Array.isArray(upd.members) ? upd.members : [],
+                folder: 'groups',
+                status: 'accepted',
+                online: true,
+                unreadCount: 1,
+                lastSeen: `${(upd.members || []).length + 1} participants`,
+                bio: upd.bio || 'Synced Nexo Group',
+                messages: [
+                  {
+                    id: upd.event_id || `m_grp_join_${Date.now()}`,
+                    isSender: false,
+                    senderName: 'Group Info',
+                    text: upd.system_text || `👥 Added to group "${upd.name || 'Group'}"`,
+                    time: new Date()
+                      .toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true })
+                      .toLowerCase(),
+                    read: false,
+                  },
+                ],
+              };
+              return [prev[0], joinedGroup, ...prev.slice(1)];
+            }
+            return prev;
+          });
+        }
+      } catch {}
+      return;
+    }
+
+    if (maybeCtrlContent.startsWith('__NEXO_YT_COMMENT__:')) {
+      try {
+        const evt = JSON.parse(maybeCtrlContent.slice('__NEXO_YT_COMMENT__:'.length));
+        if (evt?.msg_id && evt?.comment?.id) {
+          setChats((prev) =>
+            prev.map((c) => {
+              if (
+                evt.chat_id &&
+                c.id !== evt.chat_id &&
+                c.dmRoomId !== evt.dmRoomId &&
+                !c.messages.some((m) => m.id === evt.msg_id)
+              ) {
+                return c;
+              }
+              let modified = false;
+              const nextMessages = c.messages.map((m) => {
+                if (m.id !== evt.msg_id) return m;
+                const existingComments = Array.isArray(m.ytComments) ? m.ytComments : [];
+                if (existingComments.some((cm) => cm.id === evt.comment.id)) return m;
+                modified = true;
+                return { ...m, ytComments: [...existingComments, evt.comment] };
+              });
+              return modified ? { ...c, messages: nextMessages } : c;
+            })
+          );
         }
       } catch {}
       return;
@@ -1149,11 +1356,22 @@ export default function App() {
       (filePayload && String(resolvedMime).startsWith('audio/') ? filePayload.dataUrl : null) ||
       (activeRec.media_type === 'audio' ? (activeRec.media_url || resolvedAttachmentUrl) : null);
     const resolvedAudioDuration = activeRec.audio_duration || parsedEnvelope?.audio_duration || activeRec.duration || null;
-    const resolvedImage =
-      imgPayload?.image_url ||
-      (activeRec.image && String(activeRec.image).startsWith('data:image/') ? activeRec.image : null) ||
-      (filePayload && String(resolvedMime).startsWith('image/') ? filePayload.dataUrl : null) ||
-      (activeRec.media_type === 'image' ? activeRec.media_url : null);
+    const rawFileExt = String(filePayload?.ext || activeRec.fileExt || parsedEnvelope?.fileExt || '').toUpperCase();
+    const isNonImageMime =
+      resolvedMime === 'application/pdf' ||
+      String(resolvedMime).startsWith('application/') ||
+      String(resolvedMime).startsWith('text/') ||
+      String(resolvedMime).startsWith('audio/') ||
+      String(resolvedMime).startsWith('video/') ||
+      ['PDF', 'DOC', 'DOCX', 'XLS', 'XLSX', 'PPT', 'PPTX', 'TXT', 'CSV', 'ZIP', 'RAR', 'MP3', 'WAV', 'OGG', 'MP4', 'WEBM'].includes(rawFileExt);
+    const resolvedImage = isNonImageMime
+      ? null
+      : (
+          imgPayload?.image_url ||
+          (activeRec.image && String(activeRec.image).startsWith('data:image/') ? activeRec.image : null) ||
+          (filePayload && String(resolvedMime).startsWith('image/') ? filePayload.dataUrl : null) ||
+          (activeRec.media_type === 'image' ? activeRec.media_url : null)
+        );
     const resolvedIsHd = Boolean(imgPayload?.is_hd || activeRec.is_hd || parsedEnvelope?.is_hd);
     const resolvedMediaType = resolvedAudioUrl
       ? 'audio'
@@ -2142,6 +2360,7 @@ export default function App() {
     const groupId = `grp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const groupHandle = `@${name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'group'}`;
     const creator = userRef.current || {};
+    const groupAdmins = creator.id ? [creator.id] : [];
     const groupChat = {
       id: groupId,
       name,
@@ -2149,6 +2368,8 @@ export default function App() {
       avatar: avatar || null,
       isGroup: true,
       isCommunity: false,
+      creatorId: creator.id || null,
+      admins: groupAdmins,
       members,
       folder: 'groups',
       status: 'accepted',
@@ -2181,6 +2402,7 @@ export default function App() {
       handle: groupHandle,
       avatar: avatar || null,
       members,
+      admins: groupAdmins,
       creator_id: creator.id,
       creator_name: creator.name,
       creator_username: creator.username,
@@ -2227,6 +2449,219 @@ export default function App() {
     }
 
     showToast(`Group "${name}" created & synced!`);
+  };
+
+  const broadcastGroupUpdate = (groupChat, extra = {}) => {
+    const actor = userRef.current || {};
+    const updatePayload = {
+      group_id: groupChat.id,
+      name: extra.name !== undefined ? extra.name : groupChat.name,
+      bio: extra.bio !== undefined ? extra.bio : groupChat.bio,
+      handle: groupChat.handle,
+      avatar: groupChat.avatar || null,
+      creator_id: groupChat.creatorId || actor.id || null,
+      admins: extra.admins || groupChat.admins || (actor.id ? [actor.id] : []),
+      members: extra.members || groupChat.members || [],
+      exited_member_id: extra.exited_member_id || null,
+      system_text: extra.system_text || null,
+      event_id: extra.event_id || `m_grp_upd_${Date.now()}`,
+    };
+    const envelope = `__NEXO_GROUP_UPDATE__:${JSON.stringify(updatePayload)}`;
+    const wire = {
+      id: `grp_upd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      sender_id: actor.id,
+      sender_name: actor.name,
+      sender_username: actor.username,
+      content: envelope,
+      text: envelope,
+      created_at: new Date().toISOString(),
+    };
+    try {
+      nexoDbChannelRef.current?.send({ type: 'broadcast', event: 'new-message', payload: wire });
+      realtimeChannelRef.current?.send({ type: 'broadcast', event: 'new-message', payload: wire });
+    } catch {}
+    if (isValidUUID(actor.id)) {
+      const recipientUuids = (updatePayload.members || [])
+        .map((m) => m.id)
+        .filter((pid) => isValidUUID(pid) && pid !== actor.id);
+      recipientUuids.forEach((rid) => {
+        supabase
+          .from('messages')
+          .insert({
+            id: `${wire.id}_${rid.slice(0, 6)}`,
+            sender_id: actor.id,
+            receiver_id: rid,
+            content: envelope,
+            status: 'sent',
+          })
+          .then(() => {})
+          .catch(() => {});
+      });
+    }
+  };
+
+  const handleUpdateGroup = (groupId, patch) => {
+    const target = chatsRef.current.find((c) => c.id === groupId);
+    if (!target) return;
+    setChats((prev) =>
+      prev.map((c) =>
+        c.id === groupId
+          ? {
+              ...c,
+              name: patch.name !== undefined ? patch.name : c.name,
+              bio: patch.bio !== undefined ? patch.bio : c.bio,
+            }
+          : c
+      )
+    );
+    broadcastGroupUpdate(target, { name: patch.name, bio: patch.bio });
+    showToast('Group info updated');
+  };
+
+  const handleAddGroupMembers = (groupId, newMembers = []) => {
+    const target = chatsRef.current.find((c) => c.id === groupId);
+    if (!target || !Array.isArray(newMembers) || newMembers.length === 0) return;
+    const existing = Array.isArray(target.members) ? target.members : [];
+    const seen = new Set(existing.map((m) => m.id || normalizeHandle(m.handle || m.username)));
+    const added = newMembers.filter((m) => {
+      const k = m.id || normalizeHandle(m.handle || m.username);
+      if (!k || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    if (added.length === 0) return;
+
+    const mergedMembers = [...existing, ...added];
+    const addedNames = added.map((m) => m.name || m.handle || 'Peer').join(', ');
+    const sysEventId = `m_grp_add_${Date.now()}`;
+    const sysText = `👥 ${userRef.current?.name || 'Admin'} added ${addedNames}`;
+
+    setChats((prev) =>
+      prev.map((c) =>
+        c.id === groupId
+          ? {
+              ...c,
+              members: mergedMembers,
+              lastSeen: `${mergedMembers.length + 1} participants`,
+              messages: [
+                ...c.messages,
+                {
+                  id: sysEventId,
+                  isSender: true,
+                  senderName: 'Group Info',
+                  text: sysText,
+                  time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase(),
+                  read: true,
+                },
+              ],
+            }
+          : c
+      )
+    );
+    broadcastGroupUpdate(target, {
+      members: mergedMembers,
+      system_text: sysText,
+      event_id: sysEventId,
+    });
+    showToast(`Added ${addedNames} to ${target.name}`);
+  };
+
+  const handleExitGroup = (groupId) => {
+    const target = chatsRef.current.find((c) => c.id === groupId);
+    if (!target) return;
+    const curr = userRef.current || {};
+    const remainingMembers = (target.members || []).filter((m) => m.id !== curr.id);
+    const sysText = `🚪 ${curr.name || 'A member'} left the group`;
+    broadcastGroupUpdate(target, {
+      members: remainingMembers,
+      exited_member_id: curr.id,
+      system_text: sysText,
+      event_id: `m_grp_exit_${Date.now()}`,
+    });
+    setChats((prev) => prev.filter((c) => c.id !== groupId));
+    setSelectedContactForDetails(null);
+    if (activeChatIdRef.current === groupId) {
+      setActiveChatId(null);
+      setMobilePane('list');
+    }
+    showToast(`Left group "${target.name}"`);
+  };
+
+  const handleAddYoutubeComment = (chatId, msgId, videoId, commentText) => {
+    const cleanText = String(commentText || '').trim();
+    if (!chatId || !msgId || !cleanText) return;
+    const curr = userRef.current || {};
+    const comment = {
+      id: `ytc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      authorName: curr.name || 'Nexo User',
+      authorUsername: curr.username || '@peer',
+      authorAvatar: curr.avatar || null,
+      text: cleanText,
+      time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase(),
+    };
+
+    setChats((prev) =>
+      prev.map((c) =>
+        c.id !== chatId
+          ? c
+          : {
+              ...c,
+              messages: c.messages.map((m) =>
+                m.id !== msgId
+                  ? m
+                  : { ...m, ytComments: [...(Array.isArray(m.ytComments) ? m.ytComments : []), comment] }
+              ),
+            }
+      )
+    );
+
+    const targetChat = chatsRef.current.find((c) => c.id === chatId);
+    if (!targetChat || targetChat.isSelfChat || targetChat.isPlacementAlert) return;
+
+    const dmRoomId =
+      !targetChat.isGroup && (targetChat.recipientId || targetChat.handle)
+        ? getDmRoomId(curr.id || curr.username, targetChat.recipientId || targetChat.handle)
+        : null;
+    const envelope = `__NEXO_YT_COMMENT__:${JSON.stringify({
+      chat_id: chatId,
+      dmRoomId,
+      msg_id: msgId,
+      videoId,
+      comment,
+    })}`;
+    const wire = {
+      id: `ytc_evt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      sender_id: curr.id,
+      sender_name: curr.name,
+      sender_username: curr.username,
+      content: envelope,
+      text: envelope,
+      created_at: new Date().toISOString(),
+    };
+    try {
+      nexoDbChannelRef.current?.send({ type: 'broadcast', event: 'new-message', payload: wire });
+      realtimeChannelRef.current?.send({ type: 'broadcast', event: 'new-message', payload: wire });
+    } catch {}
+    if (isValidUUID(curr.id)) {
+      const recipients = targetChat.isGroup
+        ? (targetChat.members || []).map((m) => m.id).filter((pid) => isValidUUID(pid) && pid !== curr.id)
+        : isValidUUID(targetChat.recipientId)
+        ? [targetChat.recipientId]
+        : [];
+      recipients.forEach((rid) => {
+        supabase
+          .from('messages')
+          .insert({
+            id: `${wire.id}_${rid.slice(0, 6)}`,
+            sender_id: curr.id,
+            receiver_id: rid,
+            content: envelope,
+            status: 'sent',
+          })
+          .then(() => {})
+          .catch(() => {});
+      });
+    }
   };
 
   const handleResetWorkspace = () => {
@@ -2808,21 +3243,26 @@ export default function App() {
               onTrustSender={handleTrustSender}
               onBlockSender={handleBlockSender}
               onReportScam={handleReportScam}
+              onAddYoutubeComment={handleAddYoutubeComment}
             />
           </div>
 
-          {/* Chat Info & Theme Drawer */}
+          {/* Chat Info & Group Info Drawer */}
           {selectedContactForDetails && (
             <ContactDetailsDrawer
-              contact={selectedContactForDetails}
+              contact={chats.find((c) => c.id === selectedContactForDetails.id) || selectedContactForDetails}
+              currentUser={user}
+              allChats={chats}
               onClose={() => setSelectedContactForDetails(null)}
               onClearChat={handleClearChat}
               onDeleteChat={handleDeleteChat}
-              bubbleAccent={bubbleAccent}
-              chatWallpaper={chatWallpaper}
-              onChangeTheme={handleChangeTheme}
-              themeMode={themeMode}
-              onChangeThemeMode={handleChangeThemeMode}
+              onUpdateGroup={handleUpdateGroup}
+              onAddGroupMembers={handleAddGroupMembers}
+              onExitGroup={handleExitGroup}
+              onOpenSettings={() => {
+                setSelectedContactForDetails(null);
+                setIsSettingsOpen(true);
+              }}
             />
           )}
         </div>
@@ -2886,6 +3326,10 @@ export default function App() {
           chats={chats}
           trustedSenderIds={trustedSenderIds}
           blockedSenderIds={blockedSenderIds}
+          activeTab={activeNavTab}
+          activeChatId={activeChatId}
+          activeChatName={activeChat?.name || ''}
+          draftText={draftText}
         />
       </ErrorBoundary>
 

@@ -161,7 +161,7 @@ export default function YouTubeHubView({ chats = [], onSendMessageToChat, onSave
 
   const handleShareVideoInChat = (vid) => {
     onSendMessageToChat?.(targetChatId, {
-      text: `🎬 **Lecture Video: ${vid.title}**\nChannel: ${vid.channel}`,
+      text: '',
       youtubeVideo: {
         videoId: vid.videoId,
         title: vid.title,

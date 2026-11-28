@@ -27,10 +27,16 @@ export default function ConnectedDevicesModal({
   chats = [],
   trustedSenderIds = [],
   blockedSenderIds = [],
+  activeTab = 'chats',
+  activeChatId = null,
+  activeChatName = '',
+  draftText = '',
 }) {
   const currentUser = user || {};
   const safeChats = Array.isArray(chats) ? chats : [];
+  const safeHostId = currentUser?.id || 'local_user';
   const safeHostUsername = currentUser?.username || 'piyush';
+  const devicesStorageKey = `nexo_linked_devices_${safeHostId}`;
 
   const [isLinking, setIsLinking] = useState(false);
   const [successToast, setSuccessToast] = useState('');
@@ -42,8 +48,10 @@ export default function ConnectedDevicesModal({
 
   const userRef = useRef(currentUser);
   const chatsRef = useRef(safeChats);
+  const resumeRef = useRef({ activeTab, activeChatId, activeChatName, draftText });
   userRef.current = currentUser;
   chatsRef.current = safeChats;
+  resumeRef.current = { activeTab, activeChatId, activeChatName, draftText };
 
   const generateFreshPairId = useCallback(() => {
     const nextId = createSafePairId();
@@ -83,7 +91,7 @@ export default function ConnectedDevicesModal({
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
       : 'https://nexo-chat-pi.vercel.app';
-  const pairUrl = `${baseOrigin}/?pair=${pairId}&host=${encodeURIComponent(safeHostUsername)}`;
+  const pairUrl = `${baseOrigin}/?pair=${pairId}&host_id=${encodeURIComponent(safeHostId)}&host=${encodeURIComponent(safeHostUsername)}`;
 
   // Generate QR PNG data URL via zero-dependency built-in generator (with SVG fallback)
   const fallbackSvgUri = useMemo(() => {
@@ -109,11 +117,11 @@ export default function ConnectedDevicesModal({
     }
   }, [isOpen, isLinking, pairUrl, fallbackSvgUri]);
 
-  // Load linked devices from localStorage & sync events
+  // Load per-user isolated linked devices from localStorage & sync events
   useEffect(() => {
     const loadStored = () => {
       try {
-        const stored = localStorage.getItem('nexo_linked_devices');
+        const stored = localStorage.getItem(devicesStorageKey);
         const parsed = stored ? JSON.parse(stored) : [];
         setLinkedDevices(Array.isArray(parsed) ? parsed : []);
       } catch {
@@ -123,7 +131,7 @@ export default function ConnectedDevicesModal({
     loadStored();
     window.addEventListener('nexo-linked-devices-updated', loadStored);
     return () => window.removeEventListener('nexo-linked-devices-updated', loadStored);
-  }, [isOpen]);
+  }, [isOpen, devicesStorageKey]);
 
   // Reset linking mode when modal closes
   useEffect(() => {
@@ -162,10 +170,12 @@ export default function ConnectedDevicesModal({
       try {
         const incomingPair = payload?.pair_id || payload?.linkToken;
         if (incomingPair && incomingPair !== pairId) return;
+        if (payload?.host_id && payload.host_id !== safeHostId) return;
 
         const devInfo = {
           id: payload?.device_id || payload?.deviceInfo?.id || `dev_${Date.now()}`,
           pairId,
+          hostId: safeHostId,
           linkToken: pairId,
           os: 'Mobile Browser • Linked',
           isCurrent: false,
@@ -178,7 +188,7 @@ export default function ConnectedDevicesModal({
         setLinkedDevices((prev) => {
           const updated = [devInfo, ...prev.filter((d) => d.id !== devInfo.id)];
           try {
-            localStorage.setItem('nexo_linked_devices', JSON.stringify(updated));
+            localStorage.setItem(devicesStorageKey, JSON.stringify(updated));
           } catch {}
           return updated;
         });
@@ -186,9 +196,11 @@ export default function ConnectedDevicesModal({
         const syncSnapshot = {
           event: 'sync_state',
           pair_id: pairId,
+          host_id: safeHostId,
           target_device_id: devInfo.id,
           user: userRef.current,
           chats: chatsRef.current,
+          resumeState: resumeRef.current,
           trustedSenderIds,
           blockedSenderIds,
           syncedAt: new Date().toISOString(),
@@ -300,7 +312,7 @@ export default function ConnectedDevicesModal({
       const updated = linkedDevices.filter((d) => d.id !== targetId);
       setLinkedDevices(updated);
       try {
-        localStorage.setItem('nexo_linked_devices', JSON.stringify(updated));
+        localStorage.setItem(devicesStorageKey, JSON.stringify(updated));
         window.dispatchEvent(new CustomEvent('nexo-linked-devices-updated'));
       } catch {}
 

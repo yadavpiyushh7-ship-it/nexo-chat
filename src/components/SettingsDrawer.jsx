@@ -350,16 +350,70 @@ export default function SettingsDrawer({
   };
 
   const settingsItems = [
-    { id: 'devices', label: 'Connected devices', icon: Laptop, badge: 'Synced', action: onOpenConnectedDevices },
-    { id: 'account', label: 'Account', icon: KeyRound, desc: 'Security notifications, request info, delete' },
-    { id: 'privacy', label: 'Privacy', icon: Lock, desc: 'Block contacts, disappearing messages, app lock' },
-    { id: 'chats', label: 'Chats', icon: MessageSquare, desc: 'Theme colors, enter is send, media download' },
-    { id: 'appearance', label: 'Appearance', icon: Palette, desc: 'Chat bubble accents & wallpapers' },
-    { id: 'broadcasts', label: 'Broadcasts', icon: Megaphone, desc: 'Manage broadcast distribution lists' },
-    { id: 'notifications', label: 'Notifications', icon: Bell, desc: 'Message, group & call alerts' },
-    { id: 'storage', label: 'Storage and data', icon: Database, desc: 'Network usage, cache management' },
-    { id: 'language', label: t('appLanguage') || 'App language', icon: Globe, desc: `${currentLanguageObj?.name || 'English (US)'} • 31 languages` },
-    { id: 'help', label: 'Help and feedback', icon: HelpCircle, desc: 'Help center, terms, contact us' },
+    {
+      id: 'edit_profile',
+      label: 'Profile & 3D Avatar',
+      icon: User,
+      badge: 'Syncs Live',
+      desc: 'Display name, @username, 3D/Illustrated avatars & photo',
+      action: () => setIsEditProfileOpen(true),
+    },
+    {
+      id: 'devices',
+      label: 'Connected Devices',
+      icon: Laptop,
+      badge: 'QR Sync',
+      desc: 'Per-user isolated QR pairing & resume where you left off',
+      action: onOpenConnectedDevices,
+    },
+    {
+      id: 'appearance',
+      label: 'Appearance & Wallpaper',
+      icon: Palette,
+      desc: 'Light / Dark / System mode, Instagram Gradient & WhatsApp Doodle',
+    },
+    {
+      id: 'privacy',
+      label: 'Privacy & Scam Shield',
+      icon: Shield,
+      desc: 'Unknown-sender shield, block list, disappearing timer & app lock',
+    },
+    {
+      id: 'notifications',
+      label: 'Notifications',
+      icon: Bell,
+      desc: 'Message, group & call alerts',
+    },
+    {
+      id: 'chats',
+      label: 'Chats & Media',
+      icon: MessageSquare,
+      desc: 'Enter is send, media auto-download & chat archive',
+    },
+    {
+      id: 'language',
+      label: t('appLanguage') || 'App Language',
+      icon: Globe,
+      desc: `${currentLanguageObj?.name || 'English (US)'} • 31 languages`,
+    },
+    {
+      id: 'storage',
+      label: 'Storage & Data',
+      icon: Database,
+      desc: 'Cache management & network data',
+    },
+    {
+      id: 'account',
+      label: 'Account Security & Info',
+      icon: KeyRound,
+      desc: 'Security alerts, export JSON & account actions',
+    },
+    {
+      id: 'help',
+      label: 'Help & Feedback',
+      icon: HelpCircle,
+      desc: 'FAQ, terms & contact support',
+    },
   ];
 
   const filteredItems = settingsItems.filter((item) =>

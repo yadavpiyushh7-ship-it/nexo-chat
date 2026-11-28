@@ -32,31 +32,8 @@ import CreatePollModal from './CreatePollModal';
 import CreateEventModal from './CreateEventModal';
 import ShareContactModal from './ShareContactModal';
 import { useLanguage } from '../contexts/LanguageContext';
-
-const DEFAULT_STICKERS = [
-  { id: 'stk_1', label: 'Celebrate', emoji: '🎉', url: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="%2325d366" opacity="0.15"/><text x="50" y="65" font-size="50" text-anchor="middle">🎉</text></svg>' },
-  { id: 'stk_2', label: 'Heart Eyes', emoji: '😍', url: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="%23ff3b30" opacity="0.15"/><text x="50" y="65" font-size="50" text-anchor="middle">😍</text></svg>' },
-  { id: 'stk_3', label: 'Fire', emoji: '🔥', url: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="%23ff9500" opacity="0.15"/><text x="50" y="65" font-size="50" text-anchor="middle">🔥</text></svg>' },
-  { id: 'stk_4', label: 'Cool', emoji: '😎', url: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="%23007aff" opacity="0.15"/><text x="50" y="65" font-size="50" text-anchor="middle">😎</text></svg>' },
-  { id: 'stk_5', label: 'Rocket', emoji: '🚀', url: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="%23af52de" opacity="0.15"/><text x="50" y="65" font-size="50" text-anchor="middle">🚀</text></svg>' },
-  { id: 'stk_6', label: 'Super Star', emoji: '⭐', url: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="%23ffcc00" opacity="0.15"/><text x="50" y="65" font-size="50" text-anchor="middle">⭐</text></svg>' }
-];
-
-const POPULAR_GIFS = [
-  { id: 'g1', title: 'Happy Dance', url: 'https://media.giphy.com/media/blSTtZehjAZ8I/giphy.gif' },
-  { id: 'g2', title: 'Thumbs Up', url: 'https://media.giphy.com/media/111ebonMs90YLu/giphy.gif' },
-  { id: 'g3', title: 'Mind Blown', url: 'https://media.giphy.com/media/xT0xeJpnrWC4XWblEk/giphy.gif' },
-  { id: 'g4', title: 'Cheers', url: 'https://media.giphy.com/media/BPJmthQ3YRwD6QqcVD/giphy.gif' },
-  { id: 'g5', title: 'Laughing', url: 'https://media.giphy.com/media/dC9DTdqPmRnlS/giphy.gif' },
-  { id: 'g6', title: 'Applause', url: 'https://media.giphy.com/media/nbvFVPiEiJH6JOGIok/giphy.gif' }
-];
-
-const CODE_LANGUAGES = [
-  { id: 'cpp', label: 'C++' },
-  { id: 'python', label: 'Python' },
-  { id: 'javascript', label: 'JavaScript' },
-  { id: 'sql', label: 'SQL' },
-];
+import { BUILTIN_GIFS, BUILTIN_STICKERS, SEARCHABLE_EMOJIS } from '../data/animatedMedia';
+import { VSCODE_LANGUAGES, getGhostSuggestion } from '../utils/codeAutocomplete';
 
 function formatExactFileSize(bytes) {
   if (bytes === undefined || bytes === null) return '';
@@ -219,11 +196,13 @@ export default function Composer({
   const [processingHdImage, setProcessingHdImage] = useState(false);
   const [previewZoom, setPreviewZoom] = useState(false);
 
-  // Built-in Code Snippet Composer
+  // Built-in VS Code-Style Code Snippet Composer
   const [showCodeModal, setShowCodeModal] = useState(false);
   const [codeLang, setCodeLang] = useState('cpp');
   const [codeContent, setCodeContent] = useState('');
+  const [codeCursorPos, setCodeCursorPos] = useState(0);
   const [pendingCodeBlock, setPendingCodeBlock] = useState(null);
+  const codeTextareaRef = useRef(null);
 
   const textInputRef = useRef(null);
 
@@ -233,6 +212,22 @@ export default function Composer({
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [showEmojiTray, setShowEmojiTray] = useState(false);
   const [activeEmojiTab, setActiveEmojiTab] = useState('emojis');
+  const [pickerSearch, setPickerSearch] = useState('');
+
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('nexo-draft-change', { detail: { chatId: chat?.id, text } }));
+  }, [text, chat?.id]);
+
+  useEffect(() => {
+    const handleResumeDraft = (ev) => {
+      const d = ev?.detail;
+      if (d && (!d.chatId || d.chatId === chat?.id) && typeof d.text === 'string' && d.text.trim()) {
+        setText(d.text);
+      }
+    };
+    window.addEventListener('nexo-apply-draft', handleResumeDraft);
+    return () => window.removeEventListener('nexo-apply-draft', handleResumeDraft);
+  }, [chat?.id]);
 
   // Sub-modals for attachments
   const [showCameraModal, setShowCameraModal] = useState(false);
@@ -789,86 +784,142 @@ export default function Composer({
         </div>
       )}
 
-      {/* 4. TABBED EMOJI / GIFS / STICKERS TRAY */}
-      {showEmojiTray && (
-        <div
-          ref={emojiTrayRef}
-          className="absolute bottom-14 left-2 sm:left-12 z-50 bg-white dark:bg-[#202c33] rounded-2xl shadow-2xl border border-slate-200/80 dark:border-white/10 w-[95vw] sm:w-[360px] max-h-[380px] flex flex-col overflow-hidden animate-slideUp"
-        >
-          <div className="flex items-center border-b border-slate-200 dark:border-white/10 bg-[#f0f2f5] dark:bg-[#182229] px-2 py-1.5 flex-shrink-0">
-            {[
-              { id: 'emojis', label: 'Emojis' },
-              { id: 'gifs', label: 'GIFs' },
-              { id: 'stickers', label: 'Stickers' },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveEmojiTab(tab.id)}
-                className={`flex-1 py-1 text-[12.5px] font-semibold rounded-lg transition-colors cursor-pointer text-center ${
-                  activeEmojiTab === tab.id
-                    ? 'bg-white dark:bg-[#202c33] text-[#00a884] dark:text-[#25d366] shadow-xs'
-                    : 'text-[#667781] dark:text-[#8696a0] hover:text-[#111b21] dark:hover:text-white'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
+      {/* 4. UNIFIED SEARCHABLE EMOJI / ANIMATED GIFS / STICKERS TRAY */}
+      {showEmojiTray && (() => {
+        const q = pickerSearch.trim().toLowerCase();
+        const filteredEmojis = q
+          ? SEARCHABLE_EMOJIS.filter((e) => e.keywords.includes(q) || e.emoji.includes(q))
+          : [];
+        const filteredGifs = BUILTIN_GIFS.filter(
+          (g) => !q || g.title.toLowerCase().includes(q) || g.tags.toLowerCase().includes(q)
+        );
+        const filteredStickers = BUILTIN_STICKERS.filter(
+          (s) => !q || s.label.toLowerCase().includes(q) || s.emoji.includes(q)
+        );
 
-          {activeEmojiTab === 'emojis' && (
-            <div className="flex-1 overflow-hidden">
-              <EmojiPicker
-                onEmojiClick={(emojiData) => setText((prev) => prev + emojiData.emoji)}
-                autoFocusSearch={false}
-                width="100%"
-                height={320}
-                theme="auto"
+        return (
+          <div
+            ref={emojiTrayRef}
+            className="absolute bottom-14 left-2 sm:left-12 z-50 bg-white dark:bg-[#202c33] rounded-2xl shadow-2xl border border-slate-200/80 dark:border-white/10 w-[95vw] sm:w-[360px] max-h-[420px] flex flex-col overflow-hidden animate-slideUp"
+          >
+            {/* Unified Search Bar */}
+            <div className="p-2 border-b border-slate-200 dark:border-white/10 bg-[#f0f2f5] dark:bg-[#182229]">
+              <input
+                type="text"
+                value={pickerSearch}
+                onChange={(e) => setPickerSearch(e.target.value)}
+                placeholder="Search emojis, GIFs, or stickers..."
+                className="w-full px-3 py-1.5 rounded-full bg-white dark:bg-[#202c33] text-[12.5px] text-[#111b21] dark:text-[#e9edef] placeholder-[#8696a0] border border-black/5 dark:border-white/10 focus:outline-none focus:border-[#00a884]"
               />
             </div>
-          )}
 
-          {activeEmojiTab === 'gifs' && (
-            <div className="p-2.5 overflow-y-auto max-h-[320px] space-y-2">
-              <div className="grid grid-cols-2 gap-2">
-                {POPULAR_GIFS.map((gif) => (
-                  <button
-                    key={gif.id}
-                    type="button"
-                    onClick={() => {
-                      onSendMessage({ text: '', image: gif.url, mediaType: 'image/gif' });
-                      setShowEmojiTray(false);
-                    }}
-                    className="group relative rounded-xl overflow-hidden aspect-video bg-black/10 hover:ring-2 hover:ring-[#00a884] cursor-pointer transition-all"
-                  >
-                    <img src={gif.url} alt={gif.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
-                  </button>
-                ))}
-              </div>
+            <div className="flex items-center border-b border-slate-200 dark:border-white/10 bg-[#f0f2f5] dark:bg-[#182229] px-2 py-1 flex-shrink-0">
+              {[
+                { id: 'emojis', label: 'Emojis' },
+                { id: 'gifs', label: 'GIFs' },
+                { id: 'stickers', label: 'Stickers' },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveEmojiTab(tab.id)}
+                  className={`flex-1 py-1 text-[12.5px] font-semibold rounded-lg transition-colors cursor-pointer text-center ${
+                    activeEmojiTab === tab.id
+                      ? 'bg-white dark:bg-[#202c33] text-[#00a884] dark:text-[#25d366] shadow-xs'
+                      : 'text-[#667781] dark:text-[#8696a0] hover:text-[#111b21] dark:hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
-          )}
 
-          {activeEmojiTab === 'stickers' && (
-            <div className="p-2.5 overflow-y-auto max-h-[320px] space-y-2">
-              <div className="grid grid-cols-3 gap-2">
-                {DEFAULT_STICKERS.map((stk) => (
-                  <button
-                    key={stk.id}
-                    type="button"
-                    onClick={() => {
-                      onSendMessage({ text: '', stickerUrl: stk.url, isSticker: true });
-                      setShowEmojiTray(false);
-                    }}
-                    className="p-1.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 border border-slate-200/60 dark:border-white/5 flex flex-col items-center justify-center group cursor-pointer transition-all aspect-square"
-                  >
-                    <img src={stk.url} alt={stk.label} className="w-12 h-12 object-cover rounded-lg group-hover:scale-110 transition-transform" />
-                  </button>
-                ))}
+            {activeEmojiTab === 'emojis' && (
+              q ? (
+                <div className="p-3 overflow-y-auto max-h-[300px]">
+                  {filteredEmojis.length === 0 ? (
+                    <p className="text-[12px] text-[#8696a0] text-center py-6">No emojis matching "{pickerSearch}"</p>
+                  ) : (
+                    <div className="grid grid-cols-6 gap-2">
+                      {filteredEmojis.map((item, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => setText((prev) => prev + item.emoji)}
+                          title={item.keywords}
+                          className="text-2xl p-2 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer flex items-center justify-center"
+                        >
+                          {item.emoji}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="flex-1 overflow-hidden">
+                  <EmojiPicker
+                    onEmojiClick={(emojiData) => setText((prev) => prev + emojiData.emoji)}
+                    autoFocusSearch={false}
+                    width="100%"
+                    height={300}
+                    theme="auto"
+                  />
+                </div>
+              )
+            )}
+
+            {activeEmojiTab === 'gifs' && (
+              <div className="p-2.5 overflow-y-auto max-h-[300px] space-y-2">
+                {filteredGifs.length === 0 ? (
+                  <p className="text-[12px] text-[#8696a0] text-center py-6">No GIFs matching "{pickerSearch}"</p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    {filteredGifs.map((gif) => (
+                      <button
+                        key={gif.id}
+                        type="button"
+                        onClick={() => {
+                          onSendMessage({ text: '', image: gif.url, mediaType: 'image/gif', mimeType: 'image/gif' });
+                          setShowEmojiTray(false);
+                        }}
+                        title={gif.title}
+                        className="group relative rounded-xl overflow-hidden aspect-video bg-[#111b21] hover:ring-2 hover:ring-[#00a884] cursor-pointer transition-all"
+                      >
+                        <img src={gif.url} alt={gif.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
-            </div>
-          )}
-        </div>
-      )}
+            )}
+
+            {activeEmojiTab === 'stickers' && (
+              <div className="p-2.5 overflow-y-auto max-h-[300px] space-y-2">
+                {filteredStickers.length === 0 ? (
+                  <p className="text-[12px] text-[#8696a0] text-center py-6">No stickers matching "{pickerSearch}"</p>
+                ) : (
+                  <div className="grid grid-cols-3 gap-2">
+                    {filteredStickers.map((stk) => (
+                      <button
+                        key={stk.id}
+                        type="button"
+                        onClick={() => {
+                          onSendMessage({ text: '', stickerUrl: stk.url, isSticker: true });
+                          setShowEmojiTray(false);
+                        }}
+                        title={stk.label}
+                        className="p-1.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 border border-slate-200/60 dark:border-white/5 flex flex-col items-center justify-center group cursor-pointer transition-all aspect-square"
+                      >
+                        <img src={stk.url} alt={stk.label} className="w-12 h-12 object-cover rounded-lg group-hover:scale-110 transition-transform" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* 5. MAIN COMPOSER BAR */}
       {isRecording ? (
@@ -1061,81 +1112,164 @@ export default function Composer({
         </div>
       )}
 
-      {/* Code Block Input Modal */}
-      {showCodeModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
-          <div className="w-full max-w-lg bg-white dark:bg-[#202c33] rounded-2xl p-5 shadow-2xl border border-slate-200 dark:border-white/10">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-white/10">
-              <div className="flex items-center gap-2">
-                <div className="p-2 rounded-xl bg-[#0055ff] text-white">
-                  <Code2 className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-[16px] font-bold text-[#111b21] dark:text-white">
-                    Attach Syntax-Highlighted Code
-                  </h3>
-                  <p className="text-[12px] text-[#667781] dark:text-[#8696a0]">
-                    Supports C++, Python, JavaScript, and SQL
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setShowCodeModal(false)}
-                className="p-1 text-[#8696a0] hover:text-[#111b21] dark:hover:text-white cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      {/* VS Code-Style Code Block Editor Modal (Dark+ Theme, Line Numbers, Language Dropdown & Tab Ghost Autocomplete) */}
+      {showCodeModal && (() => {
+        const activeLangMeta = VSCODE_LANGUAGES.find((l) => l.id === codeLang) || VSCODE_LANGUAGES[0];
+        const ghostSuggestion = getGhostSuggestion(codeContent, codeCursorPos, codeLang);
+        const lineCount = Math.max(8, (codeContent || '').split('\n').length);
 
-            <form onSubmit={handleAttachCodeSnippet} className="mt-4 space-y-3.5">
-              <div className="flex items-center gap-2 flex-wrap">
-                {CODE_LANGUAGES.map((lang) => (
-                  <button
-                    key={lang.id}
-                    type="button"
-                    onClick={() => setCodeLang(lang.id)}
-                    className={`px-3 py-1 rounded-full text-[12px] font-semibold cursor-pointer transition-all ${
-                      codeLang === lang.id
-                        ? 'bg-[#0055ff] text-white shadow-xs'
-                        : 'bg-[#f0f2f5] dark:bg-[#111b21] text-[#54656f] dark:text-[#aebac1]'
-                    }`}
+        const handleCodeKeyDown = (e) => {
+          if (e.key === 'Tab') {
+            e.preventDefault();
+            const pos = e.currentTarget.selectionStart ?? codeContent.length;
+            const insertion = ghostSuggestion || '    ';
+            const nextVal = codeContent.slice(0, pos) + insertion + codeContent.slice(pos);
+            const nextPos = pos + insertion.length;
+            setCodeContent(nextVal);
+            setCodeCursorPos(nextPos);
+            requestAnimationFrame(() => {
+              if (codeTextareaRef.current) {
+                codeTextareaRef.current.selectionStart = nextPos;
+                codeTextareaRef.current.selectionEnd = nextPos;
+              }
+            });
+          }
+        };
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-fadeIn">
+            <div className="w-full max-w-2xl bg-[#1E1E1E] text-[#D4D4D4] rounded-2xl shadow-2xl border border-[#3C3C3C] overflow-hidden">
+              {/* VS Code Titlebar + Language Dropdown */}
+              <div className="px-4 py-3 bg-[#252526] border-b border-[#3C3C3C] flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-1.5 mr-1">
+                    <span className="w-3 h-3 rounded-full bg-[#FF5F56]" />
+                    <span className="w-3 h-3 rounded-full bg-[#FFBD2E]" />
+                    <span className="w-3 h-3 rounded-full bg-[#27C93F]" />
+                  </div>
+                  <Code2 className="w-4 h-4 text-[#3794FF]" />
+                  <span className="text-[13px] font-semibold text-white">{activeLangMeta.ext}</span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <select
+                    value={codeLang}
+                    onChange={(e) => setCodeLang(e.target.value)}
+                    aria-label="Select programming language"
+                    className="px-3 py-1 rounded-lg bg-[#3C3C3C] text-[#E5E7EB] text-[12px] font-semibold border border-[#525252] focus:outline-none focus:border-[#007ACC] cursor-pointer"
                   >
-                    {lang.label}
+                    {VSCODE_LANGUAGES.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.label} ({l.ext})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setShowCodeModal(false)}
+                    className="p-1 text-[#9CA3AF] hover:text-white cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
                   </button>
-                ))}
+                </div>
               </div>
 
-              <textarea
-                rows={7}
-                autoFocus
-                required
-                value={codeContent}
-                onChange={(e) => setCodeContent(e.target.value)}
-                placeholder={`Paste your ${codeLang.toUpperCase()} solution or query here...`}
-                className="w-full p-3.5 rounded-xl bg-[#0d1117] text-[#e6edf3] font-mono text-[13px] leading-relaxed border border-slate-700 focus:border-[#0055ff] focus:outline-none"
-              />
+              <form onSubmit={handleAttachCodeSnippet} className="p-4 space-y-3">
+                {/* Quick Language Pills */}
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  {VSCODE_LANGUAGES.slice(0, 7).map((lang) => (
+                    <button
+                      key={lang.id}
+                      type="button"
+                      onClick={() => setCodeLang(lang.id)}
+                      className={`px-2.5 py-1 rounded-md text-[11.5px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                        codeLang === lang.id
+                          ? 'bg-[#007ACC] text-white'
+                          : 'bg-[#2D2D30] text-[#CCCCCC] hover:bg-[#3E3E42]'
+                      }`}
+                    >
+                      {lang.label}
+                    </button>
+                  ))}
+                </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowCodeModal(false)}
-                  className="px-4 py-2 rounded-xl text-[13px] text-[#667781] dark:text-[#8696a0] hover:bg-black/5 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={!codeContent.trim()}
-                  className="px-4 py-2 rounded-xl bg-[#0055ff] hover:bg-[#0044cc] disabled:opacity-40 text-white text-[13px] font-semibold flex items-center gap-1.5 cursor-pointer shadow-sm"
-                >
-                  <Check className="w-4 h-4" />
-                  <span>Attach Code Block</span>
-                </button>
-              </div>
-            </form>
+                {/* VS Code Dark+ Editor with Line Numbers + Tab Ghost Autocomplete Overlay */}
+                <div className="relative flex rounded-xl bg-[#1E1E1E] border border-[#3C3C3C] overflow-hidden font-mono text-[13px] leading-[1.55]">
+                  {/* Gutter Line Numbers */}
+                  <div className="py-3 px-2.5 bg-[#1E1E1E] border-r border-[#2D2D30] text-right text-[#858585] select-none font-numeric min-w-[38px]">
+                    {Array.from({ length: lineCount }, (_, idx) => (
+                      <div key={idx}>{idx + 1}</div>
+                    ))}
+                  </div>
+
+                  {/* Mirror Layer (Typed Text Invisible + Muted Gray Ghost Text) + Editable Textarea */}
+                  <div className="relative flex-1 min-h-[210px]">
+                    <pre
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 m-0 p-3 whitespace-pre-wrap break-words font-mono text-[13px] leading-[1.55] overflow-hidden"
+                    >
+                      <span className="text-transparent">{codeContent.slice(0, codeCursorPos)}</span>
+                      {ghostSuggestion && (
+                        <span className="text-[#6A737D]">{ghostSuggestion}</span>
+                      )}
+                      <span className="text-transparent">{codeContent.slice(codeCursorPos)}</span>
+                    </pre>
+
+                    <textarea
+                      ref={codeTextareaRef}
+                      rows={9}
+                      autoFocus
+                      required
+                      spellCheck={false}
+                      value={codeContent}
+                      onChange={(e) => {
+                        setCodeContent(e.target.value);
+                        setCodeCursorPos(e.target.selectionStart ?? e.target.value.length);
+                      }}
+                      onClick={(e) => setCodeCursorPos(e.currentTarget.selectionStart ?? 0)}
+                      onKeyUp={(e) => setCodeCursorPos(e.currentTarget.selectionStart ?? 0)}
+                      onKeyDown={handleCodeKeyDown}
+                      placeholder={`Type ${activeLangMeta.label} code (try "#include", "int main", "for", "def ", "SELECT") and press Tab...`}
+                      className="relative z-10 w-full h-full min-h-[210px] p-3 bg-transparent text-[#D4D4D4] caret-white font-mono text-[13px] leading-[1.55] focus:outline-none resize-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Status Bar & Actions */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[11.5px] text-[#9CA3AF]">
+                    {ghostSuggestion ? (
+                      <>
+                        Press <kbd className="px-1.5 py-0.5 rounded bg-[#3C3C3C] text-white font-mono text-[11px]">Tab</kbd> to autocomplete suggestion
+                      </>
+                    ) : (
+                      `VS Code Dark+ • ${activeLangMeta.label} • Tab inserts completion or 4 spaces`
+                    )}
+                  </span>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowCodeModal(false)}
+                      className="px-4 py-1.5 rounded-lg text-[13px] text-[#CCCCCC] hover:bg-white/10 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!codeContent.trim()}
+                      className="px-4 py-1.5 rounded-lg bg-[#007ACC] hover:bg-[#0062A3] disabled:opacity-40 text-white text-[13px] font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>Attach Code Block</span>
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Sub-modals */}
       {showToneModal && (

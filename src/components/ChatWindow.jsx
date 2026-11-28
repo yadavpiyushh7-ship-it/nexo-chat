@@ -156,16 +156,64 @@ function decodeTextFromDataUrl(dataUrl) {
 
 function getExtBadgeColor(ext) {
   const e = (ext || '').toUpperCase();
+  if (e === 'PDF') return 'bg-rose-600';
+  if (e === 'DOC' || e === 'DOCX') return 'bg-blue-600';
+  if (e === 'XLS' || e === 'XLSX' || e === 'CSV') return 'bg-emerald-600';
+  if (e === 'PPT' || e === 'PPTX') return 'bg-orange-500';
+  if (e === 'TXT' || e === 'MD' || e === 'JSON') return 'bg-slate-600';
+  if (e === 'ZIP' || e === 'RAR' || e === '7Z') return 'bg-amber-600';
   if (e === 'CPP' || e === 'C' || e === 'H') return 'bg-sky-600';
   if (e === 'PY') return 'bg-amber-500';
   if (e === 'JS' || e === 'TS') return 'bg-yellow-500';
   if (e === 'SQL') return 'bg-indigo-600';
-  if (e === 'PDF') return 'bg-rose-600';
-  if (e === 'DOC' || e === 'DOCX') return 'bg-blue-600';
-  if (e === 'ZIP' || e === 'RAR') return 'bg-emerald-600';
-  if (e === 'MP4' || e === 'WEBM') return 'bg-purple-600';
-  if (e === 'MP3' || e === 'WAV') return 'bg-orange-500';
+  if (e === 'MP4' || e === 'WEBM' || e === 'MOV') return 'bg-purple-600';
+  if (e === 'MP3' || e === 'WAV' || e === 'OGG') return 'bg-orange-500';
   return 'bg-[#7f66ff]';
+}
+
+function resolveStrictMediaCategory(rawMsg) {
+  const ext = String(
+    rawMsg?.fileExt ||
+      (rawMsg?.fileName && rawMsg.fileName.includes('.')
+        ? rawMsg.fileName.split('.').pop()
+        : '')
+  ).toUpperCase();
+  const mime = String(rawMsg?.mimeType || '').toLowerCase();
+  const url = String(rawMsg?.attachment || rawMsg?.mediaUrl || rawMsg?.image || '');
+
+  if (mime === 'application/pdf' || ext === 'PDF' || url.startsWith('data:application/pdf')) {
+    return 'document';
+  }
+  if (
+    rawMsg?.mediaType === 'video' ||
+    mime.startsWith('video/') ||
+    url.startsWith('data:video/') ||
+    ['MP4', 'WEBM', 'MOV', 'MKV'].includes(ext)
+  ) {
+    return 'video';
+  }
+  if (
+    rawMsg?.mediaType === 'audio' ||
+    Boolean(rawMsg?.audio_url) ||
+    mime.startsWith('audio/') ||
+    url.startsWith('data:audio/') ||
+    ['MP3', 'WAV', 'OGG', 'M4A'].includes(ext) ||
+    (rawMsg?.text && rawMsg.text.startsWith('🎙️'))
+  ) {
+    return 'audio';
+  }
+  if (
+    rawMsg?.image &&
+    !['DOC', 'DOCX', 'XLS', 'XLSX', 'PPT', 'PPTX', 'TXT', 'ZIP', 'RAR', 'PDF', 'CSV'].includes(ext) &&
+    (!mime || mime.startsWith('image/')) &&
+    (String(rawMsg.image).startsWith('data:image/') || /^https?:\/\//i.test(String(rawMsg.image)))
+  ) {
+    return 'image';
+  }
+  if (rawMsg?.attachment || rawMsg?.mediaUrl || rawMsg?.mediaType === 'document' || rawMsg?.fileName) {
+    return 'document';
+  }
+  return 'none';
 }
 
 function triggerFileDownload(src, fileName = 'download') {
@@ -223,7 +271,8 @@ export default function ChatWindow({
   blockedSenderIds = [],
   onTrustSender,
   onBlockSender,
-  onReportScam
+  onReportScam,
+  onAddYoutubeComment
 }) {
   const {
     t,
@@ -238,6 +287,7 @@ export default function ChatWindow({
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [pollVotes, setPollVotes] = useState({});
   const [playingChatVideo, setPlayingChatVideo] = useState(null);
+  const [ytCommentDraft, setYtCommentDraft] = useState('');
   const [translatedMap, setTranslatedMap] = useState({});
   const [translatingMsgId, setTranslatingMsgId] = useState(null);
   const [expandedScamTooltipId, setExpandedScamTooltipId] = useState(null);
@@ -443,7 +493,9 @@ export default function ChatWindow({
                 </span>
                 <span className="text-[#667781] dark:text-[#8696a0]">•</span>
                 <span className="text-[#667781] dark:text-[#8696a0] truncate">
-                  {isUnknownSender
+                  {chat.isGroup
+                    ? `${(chat.members?.length || 0) + 1} members`
+                    : isUnknownSender
                     ? 'Unknown sender • Status & email hidden'
                     : displayChat.isSelfChat
                     ? t('notesAndStudyVault')
@@ -549,6 +601,16 @@ export default function ChatWindow({
               )}
             </div>
           )}
+
+          {/* Group / Contact Info Button */}
+          <button
+            type="button"
+            onClick={() => onShowContactDetails(chat)}
+            title={chat.isGroup ? 'Group Info & Members' : 'Contact Info'}
+            className="p-2 hover:bg-black/5 dark:hover:bg-white/10 rounded-full text-[#54656f] dark:text-[#aebac1] hover:text-[#00a884] transition-colors cursor-pointer"
+          >
+            <Info className="w-5 h-5" />
+          </button>
 
           {/* More Menu */}
           <div className="relative" ref={headerMenuRef}>
@@ -701,13 +763,19 @@ export default function ChatWindow({
             const isMe = rawMsg.isSender;
             const isDeletedForEveryone = rawMsg.deletedForEveryone;
             const isEditing = editingMsgId === rawMsg.id;
+            const strictMediaKind = resolveStrictMediaCategory(rawMsg);
+            const isStrictImage = strictMediaKind === 'image';
             const localizedRawText = localizeMessageText(rawMsg) || rawMsg.content || '';
+            const suppressedRawText =
+              rawMsg.youtubeVideo && /^🎬\s*\*?\*?Lecture Video:/i.test(localizedRawText.trim())
+                ? ''
+                : localizedRawText;
             const transState = translatedMap[rawMsg.id];
-            const activeDisplayText = transState?.showTranslated ? transState.translatedText : localizedRawText;
+            const activeDisplayText = transState?.showTranslated ? transState.translatedText : suppressedRawText;
             const segments = parseMessageSegments(activeDisplayText || '');
             const scamAnalysis = !isMe && !isDeletedForEveryone ? analyzeMessageForScam(activeDisplayText || '') : { isRisky: false, reasons: [] };
             const fileExt = rawMsg.fileExt || (rawMsg.fileName && rawMsg.fileName.includes('.') ? rawMsg.fileName.split('.').pop().toUpperCase() : null);
-            const hasImageOnly = Boolean(rawMsg.image && !activeDisplayText && !transState && !isEditing);
+            const hasImageOnly = Boolean(isStrictImage && !activeDisplayText && !transState && !isEditing);
 
             return (
               <div
@@ -727,7 +795,7 @@ export default function ChatWindow({
                 {/* Compact Message Bubble (Thin p-[3px] frame for images like WhatsApp, 8px 12px for text) */}
                 <div
                   className={`relative w-fit max-w-[80vw] sm:max-w-[78%] md:max-w-[62%] min-w-0 break-words select-text cursor-text transition-all duration-150 ${
-                    rawMsg.image && !isEditing && !isDeletedForEveryone
+                    isStrictImage && !isEditing && !isDeletedForEveryone
                       ? 'p-[3px]'
                       : 'px-[12px] py-[8px]'
                   } ${
@@ -744,7 +812,7 @@ export default function ChatWindow({
                 >
                   {/* Sender Avatar + Name Badge inside Incoming / Group Bubbles */}
                   {!isMe && (chat.isGroup || rawMsg.senderName || chat.avatar || rawMsg.senderAvatar) && !isDeletedForEveryone && (
-                    <div className={`flex items-center gap-1.5 mb-1 leading-tight ${rawMsg.image ? 'px-2 pt-1.5' : ''}`}>
+                    <div className={`flex items-center gap-1.5 mb-1 leading-tight ${isStrictImage ? 'px-2 pt-1.5' : ''}`}>
                       <AvatarIcon
                         size="xs"
                         name={rawMsg.senderName || displayChat.name}
@@ -766,8 +834,8 @@ export default function ChatWindow({
                     </div>
                   ) : (
                     <>
-                      {/* Thin WhatsApp-Style Image Card (Zero filename/size bar; overlaid timestamp pill when pure image) */}
-                      {rawMsg.image && (
+                      {/* Thin WhatsApp-Style Image Card (Strict Image Check — NEVER renders PDFs/docs as img) */}
+                      {isStrictImage && (
                         <div
                           onClick={() => {
                             setLightboxImage({
@@ -782,7 +850,7 @@ export default function ChatWindow({
                         >
                           <img
                             src={rawMsg.image}
-                            alt={activeDisplayText || 'Shared photo'}
+                            alt={activeDisplayText || 'Attachment'}
                             className="rounded-[13px] max-h-80 w-full object-cover transition-transform duration-200 group-hover/img:scale-[1.01]"
                           />
                           {rawMsg.is_hd && (
@@ -799,7 +867,7 @@ export default function ChatWindow({
                               {isMe && !chat.isSelfChat && (
                                 <span>
                                   {rawMsg.read ? (
-                                    <CheckCheck className="w-[14px] h-[14px] text-[#53bdeb] inline" />
+                                    <CheckCheck className="w-[14px] h-[14px] inline" style={{ color: 'var(--outgoing-tick-color, #53bdeb)' }} />
                                   ) : (
                                     <Check className="w-[14px] h-[14px] text-white/90 inline" />
                                   )}
@@ -821,8 +889,8 @@ export default function ChatWindow({
                         </div>
                       )}
 
-                      {/* Inline Playable Video Attachment (.mp4 / .webm / video/*) — clickable for fullscreen viewer */}
-                      {!rawMsg.image && (rawMsg.mediaType === 'video' || String(rawMsg.mimeType || '').startsWith('video/') || /\.(MP4|WEBM|MOV|MKV)$/i.test(rawMsg.fileExt || '')) && (rawMsg.attachment || rawMsg.mediaUrl) && (
+                      {/* Inline Playable Video Attachment (.mp4 / .webm / video/*) */}
+                      {strictMediaKind === 'video' && (rawMsg.attachment || rawMsg.mediaUrl) && (
                         <div className="mb-1.5 overflow-hidden rounded-[13px] bg-black max-w-sm">
                           <video
                             controls
@@ -858,25 +926,19 @@ export default function ChatWindow({
                         </div>
                       )}
 
-                      {/* Non-Image Document Attachment Card (Clickable to open In-Chat File Preview Viewer) */}
-                      {!rawMsg.image &&
-                        rawMsg.mediaType !== 'audio' &&
-                        !rawMsg.audio_url &&
-                        rawMsg.mediaType !== 'video' &&
-                        !String(rawMsg.mimeType || '').startsWith('video/') &&
-                        !/\.(MP4|WEBM|MOV|MKV|MP3|WAV|OGG)$/i.test(rawMsg.fileExt || '') &&
-                        (rawMsg.attachment || rawMsg.mediaUrl || rawMsg.mediaType === 'document' || rawMsg.fileName) && (
+                      {/* Non-Image Document / PDF Card (Never rendered as <img>) */}
+                      {strictMediaKind === 'document' && (
                         <div
                           onClick={() => {
                             const src = rawMsg.attachment || rawMsg.mediaUrl;
                             if (!src) return;
                             const extUpper = String(fileExt || '').toUpperCase();
-                            const isPdf = rawMsg.mimeType === 'application/pdf' || extUpper === 'PDF';
+                            const isPdf = rawMsg.mimeType === 'application/pdf' || extUpper === 'PDF' || String(src).startsWith('data:application/pdf');
                             const isText = ['TXT', 'MD', 'CSV', 'JSON', 'CPP', 'C', 'H', 'PY', 'JS', 'JSX', 'TS', 'TSX', 'HTML', 'CSS', 'SQL', 'JAVA'].includes(extUpper);
                             setPreviewFileViewer({
                               kind: isPdf ? 'pdf' : isText ? 'text' : 'document',
                               src,
-                              fileName: rawMsg.fileName || 'Attachment',
+                              fileName: rawMsg.fileName || 'Document',
                               fileExt: extUpper || 'FILE',
                               fileSize: rawMsg.fileSize || '',
                               previewText: isText ? decodeTextFromDataUrl(src) : '',
@@ -893,7 +955,7 @@ export default function ChatWindow({
                                 {rawMsg.fileName || 'Attachment'}
                               </span>
                               <span className="text-[11px] opacity-75 font-numeric block">
-                                {rawMsg.fileSize || 'File'}{fileExt ? ` • ${fileExt}` : ''}
+                                {fileExt ? `${fileExt}${rawMsg.fileSize ? ` • ${rawMsg.fileSize}` : ''}` : (rawMsg.fileSize || 'Document')}
                               </span>
                             </div>
                           </div>
@@ -912,18 +974,18 @@ export default function ChatWindow({
                       )}
 
                       {/* Real Audio Player (.mp3 / .wav / Voice Notes) */}
-                      {(rawMsg.mediaType === 'audio' || Boolean(rawMsg.audio_url) || /\.(MP3|WAV|OGG|M4A|WEBM)$/i.test(rawMsg.fileExt || '') && !rawMsg.mediaType?.includes('video') || (rawMsg.text && rawMsg.text.startsWith('🎙️'))) && (
+                      {strictMediaKind === 'audio' && (
                         <AudioPlayerBubble
                           src={rawMsg.audio_url || rawMsg.mediaUrl || rawMsg.attachment}
                           duration={rawMsg.audio_duration || rawMsg.duration}
                         />
                       )}
 
-                      {/* Playable YouTube Video Card */}
+                      {/* Clean Self-Contained 16:9 YouTube Study Video Card + Comments Pill */}
                       {msg.youtubeVideo && (
                         <div
-                          onClick={() => setPlayingChatVideo(msg.youtubeVideo)}
-                          className="mb-2 rounded-xl overflow-hidden border border-black/10 dark:border-white/10 bg-black/5 dark:bg-[#111b21] max-w-xs cursor-pointer group hover:border-rose-500/50 transition-all text-left"
+                          onClick={() => setPlayingChatVideo({ ...msg.youtubeVideo, msgId: rawMsg.id })}
+                          className="mb-1.5 rounded-xl overflow-hidden border border-black/10 dark:border-white/10 bg-black/5 dark:bg-[#111b21] max-w-xs cursor-pointer group hover:border-rose-500/50 transition-all text-left"
                         >
                           <div className="relative aspect-video bg-black">
                             <img
@@ -938,9 +1000,14 @@ export default function ChatWindow({
                             </div>
                           </div>
                           <div className="p-2.5">
-                            <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-rose-500 uppercase tracking-wider mb-0.5">
-                              <YoutubeIcon className="w-3.5 h-3.5" />
-                              <span>YouTube Study Video • Tap to play</span>
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                              <div className="flex items-center gap-1.5 text-[10.5px] font-bold text-rose-500 uppercase tracking-wider">
+                                <YoutubeIcon className="w-3.5 h-3.5" />
+                                <span>YouTube</span>
+                              </div>
+                              <span className="font-numeric px-2 py-0.5 rounded-full bg-[#f0f2f5] dark:bg-[#202c33] text-[10.5px] font-semibold text-[#54656f] dark:text-[#aebac1]">
+                                Comments ({Array.isArray(rawMsg.ytComments) ? rawMsg.ytComments.length : 0})
+                              </span>
                             </div>
                             <h5 className="text-[13px] font-bold leading-snug line-clamp-2">
                               {msg.youtubeVideo.title}
@@ -1587,34 +1654,106 @@ export default function ChatWindow({
         </div>
       )}
 
-      {/* Playable Shared YouTube Video Modal */}
-      {playingChatVideo && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fadeIn">
-          <div className="w-full max-w-3xl bg-[#111b21] rounded-3xl overflow-hidden shadow-2xl border border-white/10">
-            <div className="px-5 py-3.5 bg-[#202c33] flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <h4 className="text-[15px] font-bold text-white truncate">{playingChatVideo.title}</h4>
-                <p className="text-[12px] text-[#8696a0] truncate">{playingChatVideo.channelTitle || 'YouTube Study Video'}</p>
+      {/* Playable Shared YouTube Video & Live Synced Comments Modal */}
+      {playingChatVideo && (() => {
+        const liveMsg = (chat?.messages || []).find((m) => m.id === playingChatVideo.msgId);
+        const commentsList = Array.isArray(liveMsg?.ytComments) ? liveMsg.ytComments : [];
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm animate-fadeIn">
+            <div className="w-full max-w-3xl bg-[#111b21] rounded-3xl overflow-hidden shadow-2xl border border-white/10 flex flex-col max-h-[92vh]">
+              <div className="px-5 py-3.5 bg-[#202c33] flex items-center justify-between gap-3 flex-shrink-0">
+                <div className="min-w-0">
+                  <h4 className="text-[15px] font-bold text-white truncate">{playingChatVideo.title}</h4>
+                  <p className="text-[12px] text-[#8696a0] truncate">{playingChatVideo.channelTitle || 'YouTube Study Video'}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlayingChatVideo(null);
+                    setYtCommentDraft('');
+                  }}
+                  className="p-1.5 rounded-full hover:bg-white/10 text-[#aebac1] hover:text-white cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-              <button
-                onClick={() => setPlayingChatVideo(null)}
-                className="p-1.5 rounded-full hover:bg-white/10 text-[#aebac1] hover:text-white cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="aspect-video bg-black">
-              <iframe
-                className="w-full h-full"
-                src={`https://www.youtube.com/embed/${playingChatVideo.videoId}?autoplay=1`}
-                title={playingChatVideo.title}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-              />
+
+              <div className="aspect-video bg-black flex-shrink-0">
+                <iframe
+                  className="w-full h-full"
+                  src={`https://www.youtube.com/embed/${playingChatVideo.videoId}?autoplay=1`}
+                  title={playingChatVideo.title}
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                />
+              </div>
+
+              {/* Live Comments Section */}
+              <div className="flex-1 flex flex-col min-h-0 bg-[#111b21]">
+                <div className="px-5 py-2.5 border-b border-[#222e35] flex items-center justify-between">
+                  <span className="text-[13px] font-bold text-white">
+                    Comments (<span className="font-numeric">{commentsList.length}</span>)
+                  </span>
+                  <span className="text-[11px] text-[#00a884] font-medium">Synced live across devices</span>
+                </div>
+
+                <div className="flex-1 overflow-y-auto px-5 py-3 space-y-2.5 max-h-48">
+                  {commentsList.length === 0 ? (
+                    <p className="text-[12.5px] text-[#8696a0] text-center py-4">
+                      No comments yet. Discuss timestamps or takeaways below!
+                    </p>
+                  ) : (
+                    commentsList.map((cmt) => (
+                      <div key={cmt.id} className="flex items-start gap-2.5">
+                        <AvatarIcon size="xs" name={cmt.authorName || 'Peer'} avatar={cmt.authorAvatar} />
+                        <div className="flex-1 min-w-0 bg-[#202c33] rounded-xl px-3 py-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12px] font-bold text-[#00a884] truncate">
+                              {cmt.authorName} ({cmt.authorUsername || '@peer'})
+                            </span>
+                            <span className="text-[10.5px] text-[#8696a0] font-numeric flex-shrink-0">
+                              {cmt.time}
+                            </span>
+                          </div>
+                          <p className="text-[13px] text-[#e9edef] mt-0.5 select-text break-words">
+                            {cmt.text}
+                          </p>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmed = ytCommentDraft.trim();
+                    if (!trimmed) return;
+                    onAddYoutubeComment?.(chat.id, playingChatVideo.msgId, playingChatVideo.videoId, trimmed);
+                    setYtCommentDraft('');
+                  }}
+                  className="p-3 bg-[#202c33] border-t border-[#222e35] flex items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    value={ytCommentDraft}
+                    onChange={(e) => setYtCommentDraft(e.target.value)}
+                    placeholder="Add a comment..."
+                    className="flex-1 px-3.5 py-2 rounded-full bg-[#111b21] text-[13px] text-white placeholder-[#8696a0] border border-[#2a3942] focus:outline-none focus:border-[#00a884]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!ytCommentDraft.trim()}
+                    className="px-4 py-2 rounded-full bg-[#00a884] hover:bg-[#008f6f] disabled:opacity-45 text-white text-[12.5px] font-semibold cursor-pointer"
+                  >
+                    Post
+                  </button>
+                </form>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </main>
   );
 }
