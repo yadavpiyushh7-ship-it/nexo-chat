@@ -414,6 +414,97 @@ export async function createGoogleMeetEvent({ accessToken } = {}) {
   return createGoogleMeetSpace({ accessToken });
 }
 
+function toGoogleCalendarCompactUtc(isoOrDate) {
+  const d = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+}
+
+/**
+ * Build a fallback Google Calendar Web Template URL (always works without API token).
+ */
+export function buildGoogleCalendarTemplateUrl({
+  title = 'Nexo Google Meet',
+  startDateTime,
+  endDateTime,
+  details = '',
+  location = '',
+} = {}) {
+  const startCompact = toGoogleCalendarCompactUtc(startDateTime);
+  const endCompact = toGoogleCalendarCompactUtc(endDateTime);
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: title,
+  });
+  if (startCompact && endCompact) {
+    params.set('dates', `${startCompact}/${endCompact}`);
+  }
+  if (details) params.set('details', details);
+  if (location) params.set('location', location);
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
+/**
+ * Google Calendar REST API (v3): Create an event on the user's primary Google Calendar.
+ */
+export async function createGoogleCalendarEvent({
+  accessToken,
+  summary,
+  description = '',
+  location = '',
+  startDateTime,
+  endDateTime,
+  timeZone,
+} = {}) {
+  if (!accessToken) {
+    throw new Error('Not signed in with Google.');
+  }
+  const tz =
+    timeZone ||
+    (typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC') ||
+    'UTC';
+
+  const res = await fetch('https://www.googleapis.com/calendar/v3/calendars/primary/events', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      summary: summary || 'Nexo Google Meet',
+      description,
+      location,
+      start: {
+        dateTime: startDateTime,
+        timeZone: tz,
+      },
+      end: {
+        dateTime: endDateTime,
+        timeZone: tz,
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    let msg = `Google Calendar API returned HTTP ${res.status}`;
+    try {
+      const err = await res.json();
+      if (err?.error?.message) msg = err.error.message;
+    } catch {}
+    const error = new Error(msg);
+    error.status = res.status;
+    throw error;
+  }
+
+  const data = await res.json();
+  return {
+    eventId: data?.id || null,
+    htmlLink: data?.htmlLink || null,
+    start: data?.start || null,
+    end: data?.end || null,
+  };
+}
+
 /**
  * Sanitize legacy /new Meet URLs so tabs never hit redirect loops
  */

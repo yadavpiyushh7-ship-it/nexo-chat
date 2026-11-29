@@ -26,9 +26,12 @@ import {
   useGoogleAuth,
   exportPresentationToGoogleSlides,
   createGoogleMeetSpace,
+  createGoogleCalendarEvent,
+  buildGoogleCalendarTemplateUrl,
   launchInstantGoogleMeet,
   sanitizeMeetUrl,
 } from '../lib/googleApis';
+import { getNextUpcomingSlot, computeScheduleRange } from '../utils/dateFormatters';
 import { supabase } from '../lib/supabase';
 
 const ACTIVE_MEET_STORAGE_KEY = 'nexo_active_meet_v1';
@@ -213,10 +216,14 @@ export default function WorkspaceHubView({
       return null;
     }
   });
+  const defaultSlot = getNextUpcomingSlot();
   const [newMeetTitle, setNewMeetTitle] = useState('');
-  const [newMeetDateTime, setNewMeetDateTime] = useState('');
+  const [newMeetDate, setNewMeetDate] = useState(defaultSlot.date);
+  const [newMeetTime, setNewMeetTime] = useState(defaultSlot.time);
+  const [newMeetDuration, setNewMeetDuration] = useState('30');
   const [newMeetType, setNewMeetType] = useState('Mock Interview');
   const [schedulingMeet, setSchedulingMeet] = useState(false);
+  const [syncingCalendar, setSyncingCalendar] = useState(false);
   const [copiedMeetUrl, setCopiedMeetUrl] = useState(false);
 
   useEffect(() => {
@@ -537,29 +544,125 @@ export default function WorkspaceHubView({
     }
     const selectedTarget = chats.find((c) => c.id === targetChatId);
     const titleStr = newMeetTitle.trim();
+    const { startIso, endIso, displayLabel, timeZone } = computeScheduleRange(
+      newMeetDate,
+      newMeetTime,
+      Number(newMeetDuration) || 30
+    );
 
     setSchedulingMeet(true);
     try {
       const { meetingUri } = await createGoogleMeetSpace({ accessToken: googleToken });
+
+      let calendarEventId = null;
+      let calendarHtmlLink = null;
+      let calendarSynced = false;
+      try {
+        const calRes = await createGoogleCalendarEvent({
+          accessToken: googleToken,
+          summary: titleStr,
+          description: `${newMeetType} • Nexo Workspace (${selectedTarget?.name || 'Study Vault'})\nGoogle Meet: ${meetingUri}`,
+          location: meetingUri,
+          startDateTime: startIso,
+          endDateTime: endIso,
+          timeZone,
+        });
+        calendarEventId = calRes.eventId;
+        calendarHtmlLink = calRes.htmlLink;
+        calendarSynced = true;
+      } catch (calErr) {
+        console.warn('Calendar API event sync skipped:', calErr?.message);
+      }
+
       const created = {
         id: `mt_${Date.now()}`,
         title: titleStr,
         targetChatId,
         targetChatName: selectedTarget?.name || 'Study Vault',
         host: googleUser?.email ? `Host: ${googleUser.email}` : `Scheduled by ${user?.name || 'You'} (${user?.username || '@piyush_dev'})`,
-        time: newMeetDateTime.trim() || 'Today • Instant Meet Link Ready',
+        time: displayLabel,
+        date: newMeetDate,
+        startTime: newMeetTime,
+        durationMins: Number(newMeetDuration) || 30,
+        startIso,
+        endIso,
+        timeZone,
         meetUrl: meetingUri,
         type: newMeetType,
+        calendarEventId,
+        calendarHtmlLink,
       };
       await persistActiveMeeting(created);
       setNewMeetTitle('');
-      setNewMeetDateTime('');
-      onShowToast?.(`Google Meet created: ${meetingUri}`);
+      const refreshedSlot = getNextUpcomingSlot();
+      setNewMeetDate(refreshedSlot.date);
+      setNewMeetTime(refreshedSlot.time);
+      onShowToast?.(
+        calendarSynced
+          ? `Google Meet created & added to Google Calendar!`
+          : `Google Meet created: ${meetingUri} — Click "Add to Google Calendar" to save to Calendar.`
+      );
     } catch (err) {
       onShowToast?.(`${err?.message || 'Google Meet creation failed.'} Please click "Continue with Google" again.`);
     } finally {
       setSchedulingMeet(false);
     }
+  };
+
+  const handleOpenOrSyncCalendar = async () => {
+    if (!activeMeeting || syncingCalendar) return;
+    if (activeMeeting.calendarHtmlLink) {
+      window.open(activeMeeting.calendarHtmlLink, '_blank', 'noopener,noreferrer');
+      return;
+    }
+
+    const cleanMeet = sanitizeMeetUrl(activeMeeting.meetUrl);
+    const fallbackRange = computeScheduleRange(
+      activeMeeting.date,
+      activeMeeting.startTime,
+      activeMeeting.durationMins || 30
+    );
+    const startIso = activeMeeting.startIso || fallbackRange.startIso;
+    const endIso = activeMeeting.endIso || fallbackRange.endIso;
+    const details = `${activeMeeting.type || 'Meeting'} • Nexo Workspace\nGoogle Meet: ${cleanMeet}`;
+
+    if (googleToken) {
+      setSyncingCalendar(true);
+      try {
+        const calRes = await createGoogleCalendarEvent({
+          accessToken: googleToken,
+          summary: activeMeeting.title,
+          description: details,
+          location: cleanMeet,
+          startDateTime: startIso,
+          endDateTime: endIso,
+          timeZone: activeMeeting.timeZone || fallbackRange.timeZone,
+        });
+        await persistActiveMeeting({
+          ...activeMeeting,
+          calendarEventId: calRes.eventId,
+          calendarHtmlLink: calRes.htmlLink,
+        });
+        onShowToast?.('Added event to your Google Calendar!');
+        if (calRes.htmlLink) {
+          window.open(calRes.htmlLink, '_blank', 'noopener,noreferrer');
+          return;
+        }
+      } catch (err) {
+        onShowToast?.('Opening pre-filled Google Calendar event...');
+      } finally {
+        setSyncingCalendar(false);
+      }
+    }
+
+    const templateUrl = buildGoogleCalendarTemplateUrl({
+      title: activeMeeting.title,
+      startDateTime: startIso,
+      endDateTime: endIso,
+      details,
+      location: cleanMeet,
+    });
+    window.open(templateUrl, '_blank', 'noopener,noreferrer');
   };
 
   const handleInstantMeetWorkspace = async () => {
@@ -1008,18 +1111,55 @@ export default function WorkspaceHubView({
                   placeholder="Meeting title (e.g. Resume & Graph Mock Round)"
                   className="w-full px-3 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[13px] text-[#111b21] dark:text-white focus:outline-none focus:ring-1 focus:ring-[#0055ff]"
                 />
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={newMeetDateTime}
-                    onChange={(e) => setNewMeetDateTime(e.target.value)}
-                    placeholder="Date & Time (e.g. Fri, 6:00 PM)"
-                    className="flex-1 px-3 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[13px] text-[#111b21] dark:text-white focus:outline-none focus:ring-1 focus:ring-[#0055ff]"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[10.5px] font-semibold text-[#667781] dark:text-[#8696a0] px-1">
+                      Date
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      aria-label="Meeting date"
+                      value={newMeetDate}
+                      onChange={(e) => setNewMeetDate(e.target.value)}
+                      className="w-full px-2.5 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[12.5px] text-[#111b21] dark:text-white focus:outline-none focus:ring-1 focus:ring-[#0055ff] font-numeric"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[10.5px] font-semibold text-[#667781] dark:text-[#8696a0] px-1">
+                      Start Time
+                    </label>
+                    <input
+                      type="time"
+                      required
+                      aria-label="Start time"
+                      value={newMeetTime}
+                      onChange={(e) => setNewMeetTime(e.target.value)}
+                      className="w-full px-2.5 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[12.5px] text-[#111b21] dark:text-white focus:outline-none focus:ring-1 focus:ring-[#0055ff] font-numeric"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[10.5px] font-semibold text-[#667781] dark:text-[#8696a0] px-1">
+                      Duration
+                    </label>
+                    <select
+                      aria-label="Duration"
+                      value={newMeetDuration}
+                      onChange={(e) => setNewMeetDuration(e.target.value)}
+                      className="w-full px-2.5 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[12.5px] text-[#111b21] dark:text-white focus:outline-none focus:ring-1 focus:ring-[#0055ff]"
+                    >
+                      <option value="30">30 mins</option>
+                      <option value="45">45 mins</option>
+                      <option value="60">1 hour</option>
+                      <option value="120">2 hours</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 pt-0.5">
                   <select
                     value={newMeetType}
                     onChange={(e) => setNewMeetType(e.target.value)}
-                    className="px-2.5 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[12.5px] text-[#111b21] dark:text-white"
+                    className="flex-1 px-2.5 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[12.5px] text-[#111b21] dark:text-white"
                   >
                     <option value="Mock Interview">Mock Interview</option>
                     <option value="Pre-Placement Talk">Pre-Placement Talk</option>
@@ -1028,9 +1168,9 @@ export default function WorkspaceHubView({
                   <button
                     type="submit"
                     disabled={schedulingMeet}
-                    className="px-3.5 py-2 rounded-xl bg-[#00a884] hover:bg-[#008f6f] disabled:opacity-60 text-white text-[12.5px] font-bold cursor-pointer flex items-center gap-1"
+                    className="px-4 py-2 rounded-xl bg-[#00a884] hover:bg-[#008f6f] disabled:opacity-60 text-white text-[12.5px] font-bold cursor-pointer flex items-center gap-1.5"
                   >
-                    {schedulingMeet ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+                    {schedulingMeet ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Calendar className="w-3.5 h-3.5" />}
                     <span>{schedulingMeet ? 'Creating...' : 'Create'}</span>
                   </button>
                 </div>
@@ -1103,6 +1243,16 @@ export default function WorkspaceHubView({
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       <span>Join Google Meet</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleOpenOrSyncCalendar}
+                      disabled={syncingCalendar}
+                      className="px-3.5 py-1.5 rounded-xl bg-[#0055ff]/10 hover:bg-[#0055ff]/20 text-[#0055ff] dark:text-[#60a5fa] text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    >
+                      {syncingCalendar ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Calendar className="w-3.5 h-3.5" />}
+                      <span>{activeMeeting.calendarHtmlLink ? 'View in Calendar' : 'Add to Google Calendar'}</span>
                     </button>
 
                     <button

@@ -68,6 +68,7 @@ export const INITIAL_BOOKMARKS = [
 export function createSelfChat(user) {
   const userName = user?.name || 'Piyush Yadav';
   const userHandle = user?.username || '@piyush_dev';
+  const nowIso = new Date().toISOString();
 
   return {
     id: 'self_vault',
@@ -89,6 +90,7 @@ export function createSelfChat(user) {
         isSender: true,
         text: '📌 Interview Checklist: Keep STAR stories ready for Nexo E2EE Web Crypto Architecture (ECDH P-256 + AES-GCM-256) and Gemini 2.5 Flash AI Pipelines.',
         time: '8:00 am',
+        created_at: nowIso,
         read: true,
         isStarred: true,
         bookmarkCategory: '#Important',
@@ -98,6 +100,7 @@ export function createSelfChat(user) {
         isSender: true,
         text: "SQL Quick Cheat Sheet — 2nd Highest Salary (asked in OA & Interviews):\n```sql\nSELECT MAX(salary) AS SecondHighestSalary\nFROM Employee\nWHERE salary < (SELECT MAX(salary) FROM Employee);\n```",
         time: '8:15 am',
+        created_at: nowIso,
         read: true,
         isStarred: false,
       },
@@ -114,6 +117,7 @@ export function createSelfChat(user) {
  */
 export function createCampusWorkspaceChats(user) {
   const selfChat = createSelfChat(user);
+  const seedIso = new Date().toISOString();
 
   const placementCell = {
     id: 'chat_placement_cell',
@@ -137,6 +141,7 @@ export function createCampusWorkspaceChats(user) {
         senderName: 'Placement Bot (@placement_bot)',
         text: '📢 Welcome B.Tech CSE (AI & ML) 2027 Batch! Keep your resumes updated in PDF format (< 1 MB) and check eligibility criteria before registering.',
         time: '8:30 am',
+        created_at: seedIso,
         read: true,
       },
       {
@@ -145,6 +150,7 @@ export function createCampusWorkspaceChats(user) {
         senderName: 'Placement Cell',
         text: '🏢 Campus Drive Update: 2027 Batch SDE Intern + PPO Drives\n• Eligibility: B.Tech CSE / AI & ML | CGPA ≥ 7.5 | 0 Active Backlogs\n• Online Assessment: Saturday, 10:00 AM (90 mins)\n• OA Registration Portal: https://placements.jecrc.edu/drives/2027-sde',
         time: '9:10 am',
+        created_at: seedIso,
         read: false,
         isStarred: true,
         bookmarkCategory: '#Placement',
@@ -155,6 +161,7 @@ export function createCampusWorkspaceChats(user) {
         senderName: 'Placement Bot (@placement_bot)',
         text: '⏰ Reminder: Submit your GitHub & LeetCode profile links by 6:00 PM today for upcoming SDE shortlisting.',
         time: '10:05 am',
+        created_at: seedIso,
         read: false,
       },
     ],
@@ -181,6 +188,7 @@ export function createCampusWorkspaceChats(user) {
         senderName: 'DSA Prep Moderator',
         text: "Optimal O(N) Kadane's Maximum Subarray reference in C++:\n```cpp\nint maxSubArray(vector<int>& nums) {\n  int curr = nums[0], best = nums[0];\n  for (int i = 1; i < nums.size(); i++) {\n    curr = max(nums[i], curr + nums[i]);\n    best = max(best, curr);\n  }\n  return best;\n}\n```",
         time: '9:42 am',
+        created_at: seedIso,
         read: false,
         isStarred: true,
         bookmarkCategory: '#DSA',
@@ -190,6 +198,7 @@ export function createCampusWorkspaceChats(user) {
         isSender: true,
         text: "Python sliding window template for Longest Substring Without Repeating Characters (O(N) time):\n```python\ndef lengthOfLongestSubstring(s: str) -> int:\n    seen = {}\n    left = best = 0\n    for right, ch in enumerate(s):\n        if ch in seen and seen[ch] >= left:\n            left = seen[ch] + 1\n        seen[ch] = right\n        best = max(best, right - left + 1)\n    return best\n```",
         time: '9:50 am',
+        created_at: seedIso,
         read: true,
       },
       {
@@ -198,6 +207,7 @@ export function createCampusWorkspaceChats(user) {
         senderName: 'DSA Prep Moderator',
         text: 'Check out the Prep tab for today’s company-tagged Google & Amazon DSA sheet + LeetCode Daily Challenge!',
         time: '10:12 am',
+        created_at: seedIso,
         read: false,
       },
     ],
@@ -221,6 +231,7 @@ export function createCampusWorkspaceChats(user) {
         isSender: false,
         text: '👋 Hi Piyush! I track 2027 Batch SDE drives, resume deadlines, and OA schedules. Invite real peers via + → Invite Link or search @username!',
         time: '8:05 am',
+        created_at: seedIso,
         read: true,
       },
     ],

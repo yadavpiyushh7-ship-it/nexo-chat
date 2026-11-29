@@ -45,6 +45,7 @@ import { analyzeMessageForScam, isTrustedOrSystemChat } from '../lib/scamShield'
 import { getWallpaperClass } from '../lib/themeUtils';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useGoogleAuth, launchInstantGoogleMeet } from '../lib/googleApis';
+import { getMessageDividerInfo, formatMessageTime } from '../utils/dateFormatters';
 
 function AudioPlayerBubble({ src, duration }) {
   const [isPlaying, setIsPlaying] = useState(false);
@@ -696,12 +697,6 @@ export default function ChatWindow({
       {/* 2. Message History Area */}
       <div className="flex-1 w-full max-w-full overflow-y-auto overflow-x-hidden px-3 sm:px-6 md:px-8 py-4 space-y-2 pb-20 md:pb-4">
 
-        <div className="flex justify-center my-3 select-none">
-          <span className="px-3 py-1 rounded-lg bg-[#f0f2f5] dark:bg-[#182229] border border-[#e9edef] dark:border-[#222e35] text-[12px] font-medium text-[#54656f] dark:text-[#8696a0]">
-            {t('today')}
-          </span>
-        </div>
-
         {chat.messages.length === 0 ? (
           <div className="p-8 text-center text-[#8696a0] text-[13.5px]">
             {chat.isSelfChat
@@ -709,33 +704,50 @@ export default function ChatWindow({
               : `No messages yet. Say hello to ${displayChat.name}! 👋`}
           </div>
         ) : (
-          chat.messages.map((msg) => {
+          chat.messages.map((msg, idx) => {
+            const dividerInfo = getMessageDividerInfo(msg, t('today'));
+            const prevDividerInfo = idx > 0 ? getMessageDividerInfo(chat.messages[idx - 1], t('today')) : null;
+            const showDateDivider =
+              Boolean(dividerInfo.label) &&
+              (idx === 0 || dividerInfo.key !== prevDividerInfo?.key);
+            const dividerNode = showDateDivider ? (
+              <div className="flex justify-center my-3 select-none">
+                <span className="px-3 py-1 rounded-lg bg-[#f0f2f5] dark:bg-[#182229] border border-[#e9edef] dark:border-[#222e35] text-[12px] font-medium text-[#54656f] dark:text-[#8696a0] shadow-xs">
+                  {dividerInfo.label}
+                </span>
+              </div>
+            ) : null;
+            const displayTime = formatMessageTime(msg);
+
             if (msg.isCallLog) {
               return (
-                <div key={msg.id} className="flex justify-center my-2.5 select-none">
-                  <div className="px-4 py-2 rounded-2xl bg-white/95 dark:bg-[#182229] border border-slate-200 dark:border-[#222e35] shadow-sm flex items-center gap-3 text-[12.5px] text-[#54656f] dark:text-[#e9edef]">
-                    <div className="w-8 h-8 rounded-full bg-[#00a884]/15 text-[#00a884] flex items-center justify-center flex-shrink-0">
-                      {msg.callType === 'video' ? <Video className="w-4 h-4" /> : <Phone className="w-4 h-4" />}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="font-semibold flex items-center gap-1.5">
-                        <span>{msg.callType === 'video' ? 'Video call' : 'Voice call'}</span>
-                        <span className="text-[#8696a0]">•</span>
-                        <span className="font-numeric text-[#00a884]">{msg.callDurationText || '00:00'}</span>
+                <React.Fragment key={msg.id}>
+                  {dividerNode}
+                  <div className="flex justify-center my-2.5 select-none">
+                    <div className="px-4 py-2 rounded-2xl bg-white/95 dark:bg-[#182229] border border-slate-200 dark:border-[#222e35] shadow-sm flex items-center gap-3 text-[12.5px] text-[#54656f] dark:text-[#e9edef]">
+                      <div className="w-8 h-8 rounded-full bg-[#00a884]/15 text-[#00a884] flex items-center justify-center flex-shrink-0">
+                        {msg.callType === 'video' ? <Video className="w-4 h-4" /> : <Phone className="w-4 h-4" />}
                       </div>
-                      <div className="text-[11px] text-[#8696a0] font-numeric">{msg.time}</div>
+                      <div className="min-w-0">
+                        <div className="font-semibold flex items-center gap-1.5">
+                          <span>{msg.callType === 'video' ? 'Video call' : 'Voice call'}</span>
+                          <span className="text-[#8696a0]">•</span>
+                          <span className="font-numeric text-[#00a884]">{msg.callDurationText || '00:00'}</span>
+                        </div>
+                        <div className="text-[11px] text-[#8696a0] font-numeric">{displayTime}</div>
+                      </div>
+                      {!chat.isSelfChat && (
+                        <button
+                          type="button"
+                          onClick={() => onStartCall?.({ contact: chat, type: msg.callType || 'voice' })}
+                          className="ml-1 px-2.5 py-1 rounded-full bg-[#00a884]/15 hover:bg-[#00a884] text-[#00a884] hover:text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                        >
+                          Call again
+                        </button>
+                      )}
                     </div>
-                    {!chat.isSelfChat && (
-                      <button
-                        type="button"
-                        onClick={() => onStartCall?.({ contact: chat, type: msg.callType || 'voice' })}
-                        className="ml-1 px-2.5 py-1 rounded-full bg-[#00a884]/15 hover:bg-[#00a884] text-[#00a884] hover:text-white text-[11px] font-semibold transition-colors cursor-pointer"
-                      >
-                        Call again
-                      </button>
-                    )}
                   </div>
-                </div>
+                </React.Fragment>
               );
             }
 
@@ -778,10 +790,11 @@ export default function ChatWindow({
             const hasImageOnly = Boolean(isStrictImage && !activeDisplayText && !transState && !isEditing);
 
             return (
-              <div
-                key={rawMsg.id}
-                className={`flex flex-col group ${isMe ? 'items-end' : 'items-start'} my-1 relative`}
-              >
+              <React.Fragment key={rawMsg.id}>
+                {dividerNode}
+                <div
+                  className={`flex flex-col group ${isMe ? 'items-end' : 'items-start'} my-1 relative`}
+                >
                 {/* Optional Quote Card */}
                 {rawMsg.quote && !isDeletedForEveryone && (
                   <div className="text-[12px] px-2.5 py-1 mb-0.5 rounded-t-xl border-l-4 border-[#00a884] bg-[#f0f2f5] dark:bg-[#202c33] max-w-[80vw] sm:max-w-[78%] md:max-w-[62%] truncate text-[#54656f] dark:text-[#8696a0] select-text cursor-text">
@@ -829,7 +842,7 @@ export default function ChatWindow({
                       <Ban className="w-3.5 h-3.5 flex-shrink-0" />
                       <span>{t('deletedMessage')}</span>
                       <span className="inline-block text-[10.5px] not-italic ml-2 text-[#8696a0] self-end font-numeric">
-                        {rawMsg.time}
+                        {displayTime}
                       </span>
                     </div>
                   ) : (
@@ -863,7 +876,7 @@ export default function ChatWindow({
                               {(rawMsg.isEdited || rawMsg.is_edited) && (
                                 <span className="italic opacity-90">edited</span>
                               )}
-                              <span className="font-numeric">{rawMsg.time}</span>
+                              <span className="font-numeric">{displayTime}</span>
                               {isMe && !chat.isSelfChat && (
                                 <span>
                                   {rawMsg.read ? (
@@ -1256,7 +1269,7 @@ export default function ChatWindow({
                                 )}
                               </span>
                             )}
-                            <span className="font-numeric">{msg.time}</span>
+                            <span className="font-numeric">{displayTime}</span>
                             {isMe && !chat.isSelfChat && (
                               <span>
                                 {msg.read ? (
@@ -1390,7 +1403,8 @@ export default function ChatWindow({
                     </div>
                   )}
                 </div>
-              </div>
+                </div>
+              </React.Fragment>
             );
           })
         )}

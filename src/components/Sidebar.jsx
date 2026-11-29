@@ -28,6 +28,7 @@ import {
 import AvatarIcon from './AvatarIcon';
 import CameraCaptureModal from './CameraCaptureModal';
 import { useLanguage } from '../contexts/LanguageContext';
+import { formatSidebarTimestamp } from '../utils/dateFormatters';
 
 export default function Sidebar({
   user,
@@ -432,7 +433,7 @@ export default function Sidebar({
                     <span className={`font-numeric text-[11px] flex-shrink-0 ${
                       visibleUnread > 0 ? 'text-[#00a884] font-semibold' : 'text-[#667781] dark:text-[#8696a0]'
                     }`}>
-                      {lastMsg?.time || ''}
+                      {formatSidebarTimestamp(lastMsg)}
                     </span>
                   </div>
 

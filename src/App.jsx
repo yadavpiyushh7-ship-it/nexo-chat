@@ -998,6 +998,7 @@ export default function App() {
                   isSender: grp.creator_id === currentUserId,
                   senderName: grp.creator_name || 'Group Admin',
                   text: `👥 Created group "${grp.name}"`,
+                  created_at: record?.created_at || new Date().toISOString(),
                   time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase(),
                   read: grp.creator_id === currentUserId,
                 },
@@ -1053,6 +1054,7 @@ export default function App() {
                             isSender: false,
                             senderName: 'Group Info',
                             text: upd.system_text,
+                            created_at: record?.created_at || new Date().toISOString(),
                             time: new Date()
                               .toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true })
                               .toLowerCase(),
@@ -1425,6 +1427,7 @@ export default function App() {
       isCallLog: Boolean(activeRec.isCallLog || parsedEnvelope?.isCallLog),
       callType: activeRec.callType || parsedEnvelope?.callType || null,
       callDurationText: activeRec.callDurationText || parsedEnvelope?.callDurationText || null,
+      created_at: activeRec.created_at || new Date().toISOString(),
       time: new Date(activeRec.created_at || Date.now()).toLocaleTimeString([], {
         hour: 'numeric',
         minute: '2-digit',
@@ -1707,6 +1710,7 @@ export default function App() {
                   senderName: payload.peerName,
                   senderUsername: payload.peerHandle,
                   text: `🔒 ${payload.peerName} (${payload.peerHandle}) joined via your Nexo invite link! Messages are end-to-end encrypted.`,
+                  created_at: new Date().toISOString(),
                   time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase(),
                   read: false,
                 },
@@ -1861,6 +1865,7 @@ export default function App() {
       callType: summary.type || 'voice',
       callDurationText: durationText,
       text: `${callTypeLabel} (${durationText})`,
+      created_at: new Date().toISOString(),
       time: nowTime,
       read: true,
     };
@@ -1912,6 +1917,7 @@ export default function App() {
               id: `m_${Date.now()}`,
               isSender: true,
               text: contactData.initialMessage,
+              created_at: new Date().toISOString(),
               time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase(),
               read: true,
             },
@@ -2044,6 +2050,7 @@ export default function App() {
       id: `m_sum_${Date.now()}`,
       isSender: true,
       text: summaryText,
+      created_at: new Date().toISOString(),
       time: nowTime,
       read: true,
       isStarred: true,
@@ -2081,6 +2088,7 @@ export default function App() {
       attachment: blobUrl,
       fileName,
       duration: durationSeconds,
+      created_at: new Date().toISOString(),
       time: nowTime,
       read: true,
       isStarred: true,
@@ -2384,6 +2392,7 @@ export default function App() {
           isSender: true,
           senderName: creator.name || 'You',
           text: `👥 Created group "${name}" with ${members.length} peer${members.length === 1 ? '' : 's'}`,
+          created_at: new Date().toISOString(),
           time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase(),
           read: true,
         },
@@ -2550,6 +2559,7 @@ export default function App() {
                   isSender: true,
                   senderName: 'Group Info',
                   text: sysText,
+                  created_at: new Date().toISOString(),
                   time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase(),
                   read: true,
                 },
@@ -2709,6 +2719,7 @@ export default function App() {
     const shouldEncrypt = Boolean(targetChat && !targetChat.isSelfChat && !targetChat.isPlacementAlert);
     const isUserGroup = Boolean(targetChat && targetChat.isGroup && !isCommunityChannel(targetChat));
 
+    const nowIso = new Date().toISOString();
     const newMsg = {
       id: `m_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       isSender: true,
@@ -2737,7 +2748,8 @@ export default function App() {
       youtubeVideo,
       isSticker,
       isE2EE: shouldEncrypt,
-      time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase(),
+      created_at: nowIso,
+      time: new Date(nowIso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase(),
       read: true,
     };
 
@@ -2945,7 +2957,7 @@ export default function App() {
           fileExt: fileExt || null,
           youtubeVideo: youtubeVideo || null,
           status: 'sent',
-          created_at: new Date().toISOString(),
+          created_at: newMsg.created_at,
         };
 
         nexoDbChannelRef.current?.send({
@@ -2975,6 +2987,7 @@ export default function App() {
                   media_url: audio_url || null,
                   media_type: mediaType || null,
                   status: 'sent',
+                  created_at: newMsg.created_at,
                 })
                 .catch(() => {});
             }
@@ -2987,6 +3000,7 @@ export default function App() {
               media_url: audio_url || null,
               media_type: mediaType || null,
               status: 'sent',
+              created_at: newMsg.created_at,
             });
           }
         }
@@ -3007,6 +3021,7 @@ export default function App() {
           id: `m_reply_${Date.now()}`,
           isSender: false,
           text: `[Study Focus Auto-Reply] ${autoReplyText}`,
+          created_at: new Date().toISOString(),
           time: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase(),
           read: true,
         };
