@@ -1,3 +1,49 @@
+import { detectStudentIntent } from '../utils/dialogflowRouter';
+
+/**
+ * Dialogflow Conversational Intent Router + Gemini 2.5 Flash fulfillment
+ */
+export async function requestDialogflowAI({ text, messages = [] }) {
+  const detected = detectStudentIntent(text);
+  try {
+    const response = await fetch('/api/ai', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'dialogflow_chat',
+        text,
+        messages,
+        detectedIntent: detected,
+      }),
+    });
+    if (response.ok) {
+      const data = await response.json();
+      if (data?.result) {
+        return {
+          text: data.result,
+          intent: detected.intent,
+          intentLabel: detected.displayName,
+          confidence: detected.confidence,
+          confidencePct: detected.confidencePct,
+          engine: data.engine || (data.simulated ? detected.engine : 'Dialogflow + Gemini 2.5 Flash'),
+          quickReplies: detected.quickReplies,
+        };
+      }
+    }
+  } catch {}
+
+  await new Promise((r) => setTimeout(r, 250));
+  return {
+    text: detected.fulfillment,
+    intent: detected.intent,
+    intentLabel: detected.displayName,
+    confidence: detected.confidence,
+    confidencePct: detected.confidencePct,
+    engine: detected.engine,
+    quickReplies: detected.quickReplies,
+  };
+}
+
 /**
  * Client helper to call /api/ai with unrestricted local fallback
  */

@@ -35,17 +35,25 @@ import {
   Loader2,
   ZoomIn,
   ZoomOut,
-  RotateCcw
+  RotateCcw,
+  Navigation,
+  Sparkles as IntentIcon
 } from 'lucide-react';
 import Composer from './Composer';
 import AvatarIcon from './AvatarIcon';
+import InteractiveMapView from './InteractiveMapView';
 import CodeBlock, { parseMessageSegments, renderFormattedInlineText } from './CodeBlock';
 import AiToneModal from './AiToneModal';
 import { analyzeMessageForScam, isTrustedOrSystemChat } from '../lib/scamShield';
 import { getWallpaperClass } from '../lib/themeUtils';
 import { useLanguage } from '../contexts/LanguageContext';
-import { useGoogleAuth, launchInstantGoogleMeet } from '../lib/googleApis';
+import { useGoogleAuth, launchInstantGoogleMeet, createGoogleCalendarEvent, buildGoogleCalendarTemplateUrl } from '../lib/googleApis';
 import { getMessageDividerInfo, formatMessageTime } from '../utils/dateFormatters';
+import {
+  downloadCaldavIcs,
+  getGoogleMapsDirectionsUrl,
+  getOpenInGoogleMapsUrl,
+} from '../utils/mapsAndCaldav';
 
 function AudioPlayerBubble({ src, duration }) {
   const [isPlaying, setIsPlaying] = useState(false);
@@ -273,7 +281,9 @@ export default function ChatWindow({
   onTrustSender,
   onBlockSender,
   onReportScam,
-  onAddYoutubeComment
+  onAddYoutubeComment,
+  onRsvpEvent,
+  onQuickActionNavigate
 }) {
   const {
     t,
@@ -777,9 +787,23 @@ export default function ChatWindow({
             const isEditing = editingMsgId === rawMsg.id;
             const strictMediaKind = resolveStrictMediaCategory(rawMsg);
             const isStrictImage = strictMediaKind === 'image';
+            let locationObj = rawMsg.locationData || null;
+            const rawLocStr =
+              !locationObj && typeof rawMsg.text === 'string' && rawMsg.text.startsWith('__NEXO_LOC__:')
+                ? rawMsg.text
+                : !locationObj && typeof rawMsg.content === 'string' && rawMsg.content.startsWith('__NEXO_LOC__:')
+                ? rawMsg.content
+                : null;
+            if (rawLocStr) {
+              try {
+                locationObj = JSON.parse(rawLocStr.slice('__NEXO_LOC__:'.length));
+              } catch {}
+            }
+
             const localizedRawText = localizeMessageText(rawMsg) || rawMsg.content || '';
             const suppressedRawText =
-              rawMsg.youtubeVideo && /^🎬\s*\*?\*?Lecture Video:/i.test(localizedRawText.trim())
+              (rawMsg.youtubeVideo && /^🎬\s*\*?\*?Lecture Video:/i.test(localizedRawText.trim())) ||
+              /^__NEXO_LOC__:/i.test(localizedRawText.trim())
                 ? ''
                 : localizedRawText;
             const transState = translatedMap[rawMsg.id];
@@ -1097,26 +1121,172 @@ export default function ChatWindow({
                         </div>
                       )}
 
-                      {/* Event Card */}
-                      {msg.event && (
-                        <div className="mb-2 p-3.5 rounded-xl bg-black/5 dark:bg-white/10 border border-purple-500/30 space-y-2 w-full max-w-sm sm:min-w-[240px] text-left">
-                          <div className="flex items-center gap-2.5">
-                            <div className="p-2 rounded-xl bg-purple-600 text-white flex-shrink-0">
-                              <CalendarIcon className="w-5 h-5" />
+                      {/* Rich Event Card (Maps Mini-Preview + Directions + RSVP + Google Calendar/CalDAV .ics) */}
+                      {msg.event && (() => {
+                        const evt = msg.event;
+                        const rsvp = evt.rsvp || { going: [], maybe: [], decline: [] };
+                        const hasCoords = Number.isFinite(Number(evt.lat)) && Number.isFinite(Number(evt.lng));
+                        const directionsUrl = getGoogleMapsDirectionsUrl({
+                          lat: evt.lat,
+                          lng: evt.lng,
+                          location: evt.location,
+                        });
+                        const startDt = evt.date ? `${evt.date}T${evt.time || '18:00'}:00` : new Date().toISOString();
+                        const endDtObj = new Date(startDt);
+                        const endDtIso = !Number.isNaN(endDtObj.getTime())
+                          ? new Date(endDtObj.getTime() + 60 * 60000).toISOString()
+                          : new Date(Date.now() + 3600000).toISOString();
+
+                        return (
+                          <div className="mb-2 p-3.5 rounded-xl bg-black/5 dark:bg-white/10 border border-purple-500/30 space-y-2.5 w-full max-w-sm sm:min-w-[270px] text-left">
+                            <div className="flex items-start gap-2.5">
+                              <div className="p-2 rounded-xl bg-purple-600 text-white flex-shrink-0">
+                                <CalendarIcon className="w-5 h-5" />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <h4 className="text-[14.5px] font-bold leading-snug">{evt.title}</h4>
+                                <p className="text-[12px] text-purple-600 dark:text-purple-300 font-semibold font-numeric">
+                                  📅 {evt.date} at {evt.time}
+                                </p>
+                              </div>
                             </div>
-                            <div className="min-w-0">
-                              <h4 className="text-[14.5px] font-bold truncate">{msg.event.title}</h4>
-                              <p className="text-[12px] text-purple-600 dark:text-purple-300 font-semibold">
-                                📅 {msg.event.date} at {msg.event.time}
+
+                            {evt.description && (
+                              <p className="text-[12px] opacity-85 leading-relaxed select-text">
+                                {evt.description}
                               </p>
+                            )}
+
+                            {evt.location && (
+                              <div className="flex items-center justify-between gap-2 text-[12px] opacity-90">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <MapPin className="w-3.5 h-3.5 flex-shrink-0 text-emerald-500" />
+                                  <span className="truncate">{evt.location}</span>
+                                </div>
+                                <a
+                                  href={directionsUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-2 py-0.5 rounded-md bg-white/80 dark:bg-[#111b21] text-[#0055ff] dark:text-sky-400 text-[11px] font-semibold flex items-center gap-1 flex-shrink-0 hover:underline"
+                                >
+                                  <Navigation className="w-3 h-3" />
+                                  <span>Directions</span>
+                                </a>
+                              </div>
+                            )}
+
+                            {hasCoords && (
+                              <InteractiveMapView
+                                lat={evt.lat}
+                                lng={evt.lng}
+                                label={evt.location || evt.title}
+                                heightClass="h-32"
+                              />
+                            )}
+
+                            {/* RSVP Buttons */}
+                            <div className="flex items-center gap-1.5 pt-0.5">
+                              {[
+                                { id: 'going', label: 'Going' },
+                                { id: 'maybe', label: 'Maybe' },
+                                { id: 'decline', label: 'Decline' },
+                              ].map((choice) => {
+                                const list = Array.isArray(rsvp[choice.id]) ? rsvp[choice.id] : [];
+                                return (
+                                  <button
+                                    key={choice.id}
+                                    type="button"
+                                    onClick={() => onRsvpEvent?.(chat.id, rawMsg.id, choice.id)}
+                                    className={`flex-1 py-1 px-2 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                      list.length > 0
+                                        ? 'bg-purple-600 text-white border-purple-600'
+                                        : 'bg-white/70 dark:bg-[#111b21]/70 border-black/10 dark:border-white/15 hover:border-purple-500'
+                                    }`}
+                                  >
+                                    {choice.label}{list.length > 0 ? ` (${list.length})` : ''}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            {/* Google Calendar + CalDAV .ics Export */}
+                            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (googleToken) {
+                                    try {
+                                      const cal = await createGoogleCalendarEvent({
+                                        accessToken: googleToken,
+                                        summary: evt.title,
+                                        description: evt.description || 'Shared in Nexo Chat',
+                                        location: evt.location || '',
+                                        startDateTime: startDt,
+                                        endDateTime: endDtIso,
+                                      });
+                                      if (cal?.htmlLink) {
+                                        window.open(cal.htmlLink, '_blank', 'noopener,noreferrer');
+                                        return;
+                                      }
+                                    } catch {}
+                                  }
+                                  const tplUrl = buildGoogleCalendarTemplateUrl({
+                                    title: evt.title,
+                                    startDateTime: startDt,
+                                    endDateTime: endDtIso,
+                                    details: evt.description || '',
+                                    location: evt.location || '',
+                                  });
+                                  window.open(tplUrl, '_blank', 'noopener,noreferrer');
+                                }}
+                                className="flex-1 py-1.5 px-2.5 rounded-lg bg-[#0055ff] hover:bg-[#0044cc] text-white text-[11px] font-semibold text-center cursor-pointer"
+                              >
+                                Sync to Google Calendar / CalDAV
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => downloadCaldavIcs(evt)}
+                                className="py-1.5 px-2.5 rounded-lg bg-white/80 dark:bg-[#111b21] border border-black/10 dark:border-white/15 text-[11px] font-semibold flex items-center gap-1 cursor-pointer hover:text-[#00a884]"
+                              >
+                                <Download className="w-3 h-3" />
+                                <span>Download .ics (CalDAV)</span>
+                              </button>
                             </div>
                           </div>
-                          {msg.event.location && (
-                            <div className="flex items-center gap-1.5 text-[12px] opacity-80">
-                              <MapPin className="w-3.5 h-3.5 flex-shrink-0" />
-                              <span className="truncate">{msg.event.location}</span>
+                        );
+                      })()}
+
+                      {/* Location Bubble (Maps JS + Roads API Nearest Road Snapped Pin) */}
+                      {locationObj && (
+                        <div className="mb-2 rounded-xl overflow-hidden bg-black/5 dark:bg-white/10 border border-emerald-500/30 w-full max-w-sm sm:min-w-[260px] text-left">
+                          <InteractiveMapView
+                            lat={locationObj.lat}
+                            lng={locationObj.lng}
+                            label={locationObj.label || locationObj.snappedAddress}
+                            heightClass="h-36"
+                          />
+                          <div className="p-2.5 space-y-1.5">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="text-[13.5px] font-bold truncate">
+                                  {locationObj.label || 'Shared Location'}
+                                </p>
+                                <p className="text-[11.5px] opacity-80 truncate">
+                                  {locationObj.snappedAddress || `${Number(locationObj.lat).toFixed(5)}, ${Number(locationObj.lng).toFixed(5)}`}
+                                </p>
+                              </div>
+                              <MapPin className="w-4 h-4 text-emerald-500 flex-shrink-0 mt-0.5" />
                             </div>
-                          )}
+                            <a
+                              href={getOpenInGoogleMapsUrl(locationObj)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="w-full py-1.5 px-3 rounded-lg bg-[#00a884] hover:bg-[#008f6f] text-white text-[12px] font-bold flex items-center justify-center gap-1.5"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              <span>Open in Google Maps</span>
+                            </a>
+                          </div>
                         </div>
                       )}
 
@@ -1192,6 +1362,15 @@ export default function ChatWindow({
                             </div>
                           )}
 
+                          {rawMsg.dialogflowIntent && (
+                            <div className="mb-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#0055ff]/12 dark:bg-sky-500/20 text-[#0055ff] dark:text-sky-300 text-[10.5px] font-bold">
+                              <IntentIcon className="w-3 h-3" />
+                              <span>
+                                Intent: {rawMsg.dialogflowIntent.label} • {rawMsg.dialogflowIntent.confidencePct || 95}% confidence
+                              </span>
+                            </div>
+                          )}
+
                           {activeDisplayText && (
                             <div className={`text-[14px] leading-[1.38] break-words space-y-1 select-text cursor-text ${rawMsg.image ? 'px-2 pt-1' : ''}`}>
                               {segments.map((seg, idx) =>
@@ -1215,6 +1394,28 @@ export default function ChatWindow({
                                   </span>
                                 )
                               )}
+                            </div>
+                          )}
+
+                          {Array.isArray(rawMsg.quickReplies) && rawMsg.quickReplies.length > 0 && (
+                            <div className="mt-2 pt-1.5 border-t border-black/10 dark:border-white/10 flex flex-wrap gap-1.5">
+                              {rawMsg.quickReplies.map((chip) => (
+                                <button
+                                  key={chip.id || chip.label}
+                                  type="button"
+                                  onClick={() => {
+                                    if (chip.action && onQuickActionNavigate) {
+                                      onQuickActionNavigate(chip.action);
+                                    }
+                                    if (chip.prompt) {
+                                      onSendMessage?.({ text: chip.prompt });
+                                    }
+                                  }}
+                                  className="px-2.5 py-1 rounded-full bg-white/85 dark:bg-[#111b21] border border-[#0055ff]/30 text-[#0055ff] dark:text-sky-300 text-[11px] font-semibold hover:bg-[#0055ff] hover:text-white transition-colors cursor-pointer"
+                                >
+                                  {chip.label}
+                                </button>
+                              ))}
                             </div>
                           )}
 

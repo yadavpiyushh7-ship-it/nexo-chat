@@ -29,6 +29,7 @@ import AvatarIcon from './AvatarIcon';
 import CameraCaptureModal from './CameraCaptureModal';
 import { useLanguage } from '../contexts/LanguageContext';
 import { formatSidebarTimestamp } from '../utils/dateFormatters';
+import { detectStudentIntent } from '../utils/dialogflowRouter';
 
 export default function Sidebar({
   user,
@@ -65,7 +66,8 @@ export default function Sidebar({
   onOpenPrep,
   onOpenYouTube,
   onQuickCameraCapture,
-  onReadAll
+  onReadAll,
+  onAskPlacementBot
 }) {
   const { t, localizeChat, localizeMessageText } = useLanguage();
   const [viewingArchived, setViewingArchived] = useState(false);
@@ -263,19 +265,77 @@ export default function Sidebar({
         </div>
       </div>
 
-      {/* 2. Search Bar */}
-      <div className="px-3 pt-2.5 pb-2 border-b border-[#e9edef] dark:border-[#222e35]">
-        <div className="relative">
+      {/* 2. Search & Ask AI Bar (Dialogflow Intent Routing) */}
+      <div className="px-3 pt-2.5 pb-2 border-b border-[#e9edef] dark:border-[#222e35] space-y-2">
+        <div className="relative flex items-center">
           <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#54656f] dark:text-[#8696a0]" />
           <input
             ref={searchInputRef}
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && searchQuery.trim().length >= 3 && onAskPlacementBot) {
+                onAskPlacementBot(searchQuery.trim());
+                setSearchQuery('');
+              }
+            }}
             placeholder={t('searchPlaceholder')}
-            className="w-full pl-10 pr-4 py-2 rounded-full bg-[#f0f2f5] dark:bg-[#202c33] text-[#111b21] dark:text-[#e9edef] placeholder-[#667781] dark:placeholder-[#8696a0] text-[13.5px] focus:outline-none focus:ring-1 focus:ring-[#00a884] transition-all"
+            className="w-full pl-10 pr-24 py-2 rounded-full bg-[#f0f2f5] dark:bg-[#202c33] text-[#111b21] dark:text-[#e9edef] placeholder-[#667781] dark:placeholder-[#8696a0] text-[13.5px] focus:outline-none focus:ring-1 focus:ring-[#00a884] transition-all"
           />
+          {searchQuery.trim().length >= 2 && onAskPlacementBot && (
+            <button
+              type="button"
+              onClick={() => {
+                onAskPlacementBot(searchQuery.trim());
+                setSearchQuery('');
+              }}
+              className="absolute right-1.5 px-2.5 py-1 rounded-full bg-[#0055ff] hover:bg-[#0044cc] text-white text-[10.5px] font-bold cursor-pointer"
+            >
+              Ask AI
+            </button>
+          )}
         </div>
+
+        {searchQuery.trim().length >= 3 && (() => {
+          const previewIntent = detectStudentIntent(searchQuery);
+          return (
+            <div className="p-2.5 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] border border-[#0055ff]/25 space-y-1.5 animate-fadeIn">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10.5px] font-bold text-[#0055ff] dark:text-sky-300">
+                  Intent: {previewIntent.displayName} • {previewIntent.confidencePct}% confidence
+                </span>
+                {onAskPlacementBot && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onAskPlacementBot(searchQuery.trim());
+                      setSearchQuery('');
+                    }}
+                    className="text-[10.5px] font-bold text-[#00a884] hover:underline cursor-pointer"
+                  >
+                    Open Placement Bot →
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {previewIntent.quickReplies.slice(0, 3).map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => {
+                      onAskPlacementBot?.(chip.prompt);
+                      setSearchQuery('');
+                    }}
+                    className="px-2 py-0.5 rounded-full bg-white dark:bg-[#111b21] border border-black/10 dark:border-white/10 text-[10px] font-semibold text-[#111b21] dark:text-[#e9edef] hover:border-[#0055ff] cursor-pointer"
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* 3. Resource Vault Pill (Scheduled pill removed for clean minimal bar) */}

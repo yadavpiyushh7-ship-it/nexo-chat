@@ -10,6 +10,7 @@ export const GOOGLE_OAUTH_SCOPES = [
   'https://www.googleapis.com/auth/presentations',
   'https://www.googleapis.com/auth/spreadsheets',
   'https://www.googleapis.com/auth/youtube.readonly',
+  'https://www.googleapis.com/auth/admin.directory.user.readonly',
   'https://www.googleapis.com/auth/userinfo.email',
   'https://www.googleapis.com/auth/userinfo.profile',
 ].join(' ');
@@ -502,6 +503,80 @@ export async function createGoogleCalendarEvent({
     htmlLink: data?.htmlLink || null,
     start: data?.start || null,
     end: data?.end || null,
+  };
+}
+
+/**
+ * Admin SDK Directory Audit helper:
+ * Queries Google Admin SDK Directory v1 when signed in as a Google Workspace admin,
+ * with graceful local Nexo directory fallback for standard @gmail.com accounts.
+ */
+export async function fetchAdminDirectoryAudit({
+  accessToken,
+  currentUser,
+  members = [],
+  admins = [],
+} = {}) {
+  const adminSet = new Set(Array.isArray(admins) ? admins : []);
+  const fallbackDirectory = [
+    ...(currentUser?.id
+      ? [
+          {
+            id: currentUser.id,
+            name: currentUser.name || 'You',
+            email: currentUser.username || '@piyush_dev',
+            role: adminSet.size === 0 || adminSet.has(currentUser.id) ? 'Admin' : 'Member',
+            status: 'Active',
+          },
+        ]
+      : []),
+    ...members
+      .filter((m) => m && m.id !== currentUser?.id)
+      .map((m) => ({
+        id: m.id || m.handle,
+        name: m.name || 'Nexo Member',
+        email: m.handle || m.username || '@peer',
+        role: adminSet.has(m.id)
+          ? 'Admin'
+          : /bot|tpo|mod|coord/i.test(`${m.name} ${m.handle}`)
+          ? 'Coordinator'
+          : 'Member',
+        status: 'Active',
+      })),
+  ];
+
+  if (accessToken) {
+    try {
+      const res = await fetch(
+        'https://admin.googleapis.com/admin/directory/v1/users?customer=my_customer&maxResults=15&orderBy=email',
+        {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        const users = Array.isArray(data?.users) ? data.users : [];
+        if (users.length > 0) {
+          return {
+            source: 'Google Admin SDK Directory',
+            isWorkspaceAdmin: true,
+            users: users.map((u) => ({
+              id: u.id,
+              name: u.name?.fullName || u.primaryEmail,
+              email: u.primaryEmail,
+              role: u.isAdmin ? 'Admin' : u.isDelegatedAdmin ? 'Coordinator' : 'Member',
+              status: u.suspended ? 'Suspended' : 'Active',
+            })),
+          };
+        }
+      }
+    } catch {}
+  }
+
+  return {
+    source: 'Nexo Local Directory (Consumer @gmail.com Fallback)',
+    isWorkspaceAdmin: false,
+    users: fallbackDirectory,
   };
 }
 

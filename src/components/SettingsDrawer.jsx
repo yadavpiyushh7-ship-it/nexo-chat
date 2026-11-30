@@ -363,7 +363,7 @@ export default function SettingsDrawer({
       label: 'Connected Devices',
       icon: Laptop,
       badge: 'QR Sync',
-      desc: 'Per-user isolated QR pairing & resume where you left off',
+      desc: 'QR pairing, Admin SDK Audit, Cloud APIs & Mobile Release',
       action: onOpenConnectedDevices,
     },
     {

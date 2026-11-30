@@ -15,6 +15,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import AvatarIcon from './AvatarIcon';
+import AdminIntegrationsPanel from './AdminIntegrationsPanel';
 import { supabase } from '../lib/supabase';
 
 const normalizeHandle = (h) => String(h || '').trim().replace(/^@+/, '').toLowerCase();
@@ -426,6 +427,15 @@ export default function ContactDetailsDrawer({
               })}
             </div>
           </div>
+        )}
+
+        {/* Admin SDK Directory & Cloud API Integrations (Groups & Communities) */}
+        {(isGroup || contact.isCommunity || contact.isPlacementAlert) && (
+          <AdminIntegrationsPanel
+            currentUser={currentUser}
+            members={groupMembers}
+            admins={contact.admins || (contact.creatorId ? [contact.creatorId] : [])}
+          />
         )}
 
         {/* Shared Media / Docs / Links */}

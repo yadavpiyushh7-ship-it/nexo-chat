@@ -22,7 +22,9 @@ import {
   SlidersHorizontal,
   Type,
   Download,
-  Plus
+  Plus,
+  MapPin,
+  Navigation
 } from 'lucide-react';
 import EmojiPicker from 'emoji-picker-react';
 import AiToneModal from './AiToneModal';
@@ -31,9 +33,11 @@ import CameraCaptureModal from './CameraCaptureModal';
 import CreatePollModal from './CreatePollModal';
 import CreateEventModal from './CreateEventModal';
 import ShareContactModal from './ShareContactModal';
+import InteractiveMapView from './InteractiveMapView';
 import { useLanguage } from '../contexts/LanguageContext';
 import { BUILTIN_GIFS, BUILTIN_STICKERS, SEARCHABLE_EMOJIS } from '../data/animatedMedia';
 import { VSCODE_LANGUAGES, getGhostSuggestion } from '../utils/codeAutocomplete';
+import { CAMPUS_DEFAULT_COORDS, snapToNearestRoad } from '../utils/mapsAndCaldav';
 
 function formatExactFileSize(bytes) {
   if (bytes === undefined || bytes === null) return '';
@@ -234,6 +238,16 @@ export default function Composer({
   const [showPollModal, setShowPollModal] = useState(false);
   const [showEventModal, setShowEventModal] = useState(false);
   const [showContactModal, setShowContactModal] = useState(false);
+  const [showLocationModal, setShowLocationModal] = useState(false);
+  const [locSharingState, setLocSharingState] = useState({
+    loading: false,
+    lat: CAMPUS_DEFAULT_COORDS.lat,
+    lng: CAMPUS_DEFAULT_COORDS.lng,
+    snapped: false,
+    snappedAddress: CAMPUS_DEFAULT_COORDS.label,
+    label: 'Live Location',
+    note: '',
+  });
 
   // Real Microphone Recording States
   const [isRecording, setIsRecording] = useState(false);
@@ -760,6 +774,57 @@ export default function Composer({
                 action: () => {
                   setShowAttachMenu(false);
                   setShowEventModal(true);
+                },
+              },
+              {
+                id: 'location',
+                label: 'Location',
+                color: 'bg-[#10b981]',
+                icon: MapPin,
+                action: () => {
+                  setShowAttachMenu(false);
+                  setShowLocationModal(true);
+                  setLocSharingState((prev) => ({ ...prev, loading: true, note: 'Detecting GPS & snapping via Google Roads API...' }));
+                  if (typeof navigator !== 'undefined' && navigator.geolocation) {
+                    navigator.geolocation.getCurrentPosition(
+                      async (pos) => {
+                        const res = await snapToNearestRoad(pos.coords.latitude, pos.coords.longitude);
+                        setLocSharingState({
+                          loading: false,
+                          lat: res.lat,
+                          lng: res.lng,
+                          snapped: res.snapped,
+                          snappedAddress: res.snappedAddress,
+                          label: res.snapped ? 'Road-Snapped Live Location' : 'Current GPS Location',
+                          note: res.snapped
+                            ? 'Snapped to nearest road with Google Roads API.'
+                            : 'Using GPS coordinates (fallback mode).',
+                        });
+                      },
+                      () => {
+                        setLocSharingState({
+                          loading: false,
+                          lat: CAMPUS_DEFAULT_COORDS.lat,
+                          lng: CAMPUS_DEFAULT_COORDS.lng,
+                          snapped: false,
+                          snappedAddress: CAMPUS_DEFAULT_COORDS.label,
+                          label: CAMPUS_DEFAULT_COORDS.label,
+                          note: 'GPS permission declined — pinned campus location.',
+                        });
+                      },
+                      { enableHighAccuracy: true, timeout: 6000 }
+                    );
+                  } else {
+                    setLocSharingState({
+                      loading: false,
+                      lat: CAMPUS_DEFAULT_COORDS.lat,
+                      lng: CAMPUS_DEFAULT_COORDS.lng,
+                      snapped: false,
+                      snappedAddress: CAMPUS_DEFAULT_COORDS.label,
+                      label: CAMPUS_DEFAULT_COORDS.label,
+                      note: 'Geolocation unavailable — pinned campus location.',
+                    });
+                  }
                 },
               },
             ].map((opt) => {
@@ -1651,11 +1716,104 @@ export default function Composer({
         <CreateEventModal
           isOpen={showEventModal}
           onClose={() => setShowEventModal(false)}
-          onCreateEvent={(eventData) => {
+          onSubmit={(eventData) => {
             onSendMessage({ text: '', event: eventData });
             setShowEventModal(false);
           }}
         />
+      )}
+
+      {showLocationModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fadeIn font-sans">
+          <div className="w-full max-w-md bg-white dark:bg-[#111b21] rounded-2xl shadow-2xl border border-slate-200 dark:border-white/10 overflow-hidden flex flex-col">
+            <div className="px-5 py-3.5 bg-[#f0f2f5] dark:bg-[#202c33] border-b border-[#e9edef] dark:border-[#222e35] flex items-center justify-between">
+              <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400">
+                <Navigation className="w-4.5 h-4.5" />
+                <h3 className="text-[15.5px] font-bold text-[#111b21] dark:text-white">
+                  Share Location (Maps + Roads API)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLocationModal(false)}
+                className="p-1 text-[#8696a0] hover:text-[#111b21] dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3">
+              {locSharingState.note && (
+                <p className="text-[11.5px] font-medium text-[#00a884] dark:text-emerald-400">
+                  {locSharingState.note}
+                </p>
+              )}
+              <InteractiveMapView
+                interactive
+                lat={locSharingState.lat}
+                lng={locSharingState.lng}
+                label={locSharingState.label || locSharingState.snappedAddress}
+                heightClass="h-48"
+                onPickCoordinates={async (newLat, newLng) => {
+                  const snapped = await snapToNearestRoad(newLat, newLng);
+                  setLocSharingState((prev) => ({
+                    ...prev,
+                    lat: snapped.lat,
+                    lng: snapped.lng,
+                    snapped: snapped.snapped,
+                    snappedAddress: snapped.snappedAddress,
+                  }));
+                }}
+              />
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-[#667781] dark:text-[#8696a0] mb-1">
+                  Location Label
+                </label>
+                <input
+                  type="text"
+                  value={locSharingState.label}
+                  onChange={(e) =>
+                    setLocSharingState((prev) => ({ ...prev, label: e.target.value }))
+                  }
+                  placeholder="e.g. Placement Cell Block A, Main Gate..."
+                  className="w-full px-3 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[13px] text-[#111b21] dark:text-white focus:outline-none focus:ring-1 focus:ring-[#00a884]"
+                />
+                <p className="text-[11px] text-[#667781] dark:text-[#8696a0] mt-1 font-numeric">
+                  {locSharingState.snappedAddress}
+                </p>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-black/5 dark:border-white/5">
+                <button
+                  type="button"
+                  onClick={() => setShowLocationModal(false)}
+                  className="px-4 py-2 rounded-xl text-[13px] text-[#667781] hover:text-[#111b21] dark:hover:text-white cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={locSharingState.loading}
+                  onClick={() => {
+                    const locPayload = {
+                      lat: locSharingState.lat,
+                      lng: locSharingState.lng,
+                      snappedAddress: locSharingState.snappedAddress,
+                      label: locSharingState.label || 'Shared Location',
+                    };
+                    onSendMessage({
+                      text: `__NEXO_LOC__:${JSON.stringify(locPayload)}`,
+                      locationData: locPayload,
+                    });
+                    setShowLocationModal(false);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-[#00a884] hover:bg-[#008f6f] disabled:opacity-50 text-white text-[13px] font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Send Location</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {showContactModal && (

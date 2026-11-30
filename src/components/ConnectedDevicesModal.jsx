@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase';
 import { generateQrDataUrl, generateQrSvgDataUrl } from '../utils/qrGenerator';
 import NexoLogo from './NexoLogo';
 import ErrorBoundary from './ErrorBoundary';
+import AdminIntegrationsPanel from './AdminIntegrationsPanel';
 
 const QR_TTL_SECONDS = 60;
 
@@ -536,6 +537,15 @@ export default function ConnectedDevicesModal({
                       </div>
                     ))}
                   </div>
+                </div>
+
+                {/* Admin SDK Audit, API Health & Mobile / Play Release Readiness */}
+                <div className="rounded-2xl border border-[#e9edef] dark:border-[#222e35] bg-white dark:bg-[#111b21] overflow-hidden">
+                  <AdminIntegrationsPanel
+                    currentUser={currentUser}
+                    members={safeChats.flatMap((c) => c.members || [])}
+                    showPlayStatus
+                  />
                 </div>
               </>
             ) : (

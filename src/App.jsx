@@ -32,7 +32,7 @@ import {
   createSelfChat,
   createCampusWorkspaceChats,
 } from './mockData';
-import { requestAI } from './lib/aiClient';
+import { requestAI, requestDialogflowAI } from './lib/aiClient';
 import { applyThemePreferences } from './lib/themeUtils';
 import { supabase } from './lib/supabase';
 import {
@@ -1141,6 +1141,25 @@ export default function App() {
       return;
     }
 
+    if (maybeCtrlContent.startsWith('__NEXO_EVENT_RSVP__:')) {
+      try {
+        const rsvpEvt = JSON.parse(maybeCtrlContent.slice('__NEXO_EVENT_RSVP__:'.length));
+        if (rsvpEvt?.msg_id && rsvpEvt?.rsvp) {
+          setChats((prev) =>
+            prev.map((c) => ({
+              ...c,
+              messages: c.messages.map((m) =>
+                m.id === rsvpEvt.msg_id && m.event
+                  ? { ...m, event: { ...m.event, rsvp: rsvpEvt.rsvp } }
+                  : m
+              ),
+            }))
+          );
+        }
+      } catch {}
+      return;
+    }
+
     if (maybeCtrlContent.startsWith('__NEXO_EDIT__:')) {
       try {
         const parsedEdit = JSON.parse(maybeCtrlContent.slice('__NEXO_EDIT__:'.length));
@@ -1402,6 +1421,19 @@ export default function App() {
       (c) => (c.id === (resolvedGroupId || contactId) || c.recipientId === contactId) && c.messages.some((m) => m.id === activeRec.id)
     );
 
+    const locSource =
+      typeof rawContent === 'string' && rawContent.startsWith('__NEXO_LOC__:')
+        ? rawContent
+        : typeof activeRec.text === 'string' && activeRec.text.startsWith('__NEXO_LOC__:')
+        ? activeRec.text
+        : null;
+    let locPayload = activeRec.locationData || parsedEnvelope?.locationData || null;
+    if (!locPayload && locSource) {
+      try {
+        locPayload = JSON.parse(locSource.slice('__NEXO_LOC__:'.length));
+      } catch {}
+    }
+
     const formattedMsg = {
       id: activeRec.id,
       isSender: isMySentEcho,
@@ -1409,8 +1441,8 @@ export default function App() {
       senderName: resolvedSenderName,
       senderUsername: resolvedSenderUsername,
       senderAvatar: resolvedSenderAvatar,
-      text: activeRec.deleted_for_everyone ? 'This message was deleted' : (decodedText || ''),
-      content: decodedText || '',
+      text: activeRec.deleted_for_everyone ? 'This message was deleted' : (locPayload ? '' : (decodedText || '')),
+      content: locPayload ? '' : (decodedText || ''),
       image: activeRec.deleted_for_everyone ? null : resolvedImage,
       is_hd: resolvedIsHd,
       mediaUrl: activeRec.deleted_for_everyone ? null : (resolvedAudioUrl || resolvedImage || resolvedAttachmentUrl || activeRec.media_url),
@@ -1423,6 +1455,8 @@ export default function App() {
       fileName: imgPayload?.file_name || filePayload?.name || activeRec.fileName || parsedEnvelope?.fileName || null,
       fileSize: imgPayload?.file_size || filePayload?.size || activeRec.fileSize || parsedEnvelope?.fileSize || null,
       fileExt: filePayload?.ext || activeRec.fileExt || parsedEnvelope?.fileExt || null,
+      event: activeRec.event || parsedEnvelope?.event || null,
+      locationData: activeRec.deleted_for_everyone ? null : locPayload,
       youtubeVideo: activeRec.youtubeVideo || parsedEnvelope?.youtubeVideo || null,
       isCallLog: Boolean(activeRec.isCallLog || parsedEnvelope?.isCallLog),
       callType: activeRec.callType || parsedEnvelope?.callType || null,
@@ -2713,6 +2747,13 @@ export default function App() {
     const contactCard = !isString ? (payload.contactCard || null) : null;
     const stickerUrl = !isString ? (payload.stickerUrl || null) : null;
     const youtubeVideo = !isString ? (payload.youtubeVideo || null) : null;
+    let locationData = !isString ? (payload.locationData || null) : null;
+    if (!locationData && typeof text === 'string' && text.startsWith('__NEXO_LOC__:')) {
+      try {
+        locationData = JSON.parse(text.slice('__NEXO_LOC__:'.length));
+      } catch {}
+    }
+    const cleanText = locationData ? '' : text;
     const isSticker = !isString ? Boolean(payload.isSticker || stickerUrl) : false;
 
     const targetChat = chatsRef.current.find((c) => c.id === targetChatId);
@@ -2726,8 +2767,8 @@ export default function App() {
       senderId: userRef.current?.id || null,
       senderName: userRef.current?.name || 'Nexo Peer',
       senderUsername: userRef.current?.username || '@peer',
-      text,
-      content: text,
+      text: cleanText,
+      content: cleanText,
       image,
       is_hd,
       quote,
@@ -2743,6 +2784,7 @@ export default function App() {
       fileExt,
       poll,
       event,
+      locationData,
       contactCard,
       stickerUrl,
       youtubeVideo,
@@ -2929,9 +2971,13 @@ export default function App() {
             fileName: fileName || null,
             fileSize: fileSize || null,
             fileExt: fileExt || null,
+            event: event || null,
+            locationData: locationData || null,
             youtubeVideo: youtubeVideo || null,
             senderPubJwk: myKeysRef.current?.publicJwk || null,
           });
+
+        const wireLocEnvelope = locationData ? `__NEXO_LOC__:${JSON.stringify(locationData)}` : null;
 
         const wirePayload = {
           id: newMsg.id,
@@ -2944,8 +2990,8 @@ export default function App() {
           receiver_username: targetChat.handle || null,
           dmRoomId,
           ...groupMeta,
-          text: imgEnvelope || fileEnvelope || text,
-          content: e2eeEnvelope,
+          text: imgEnvelope || fileEnvelope || wireLocEnvelope || cleanText,
+          content: wireLocEnvelope || e2eeEnvelope,
           media_url: audio_url || image || attachment || null,
           media_type: mediaType || null,
           mimeType: mimeType || null,
@@ -2955,6 +3001,8 @@ export default function App() {
           fileName: fileName || null,
           fileSize: fileSize || null,
           fileExt: fileExt || null,
+          event: event || null,
+          locationData: locationData || null,
           youtubeVideo: youtubeVideo || null,
           status: 'sent',
           created_at: newMsg.created_at,
@@ -3009,7 +3057,37 @@ export default function App() {
       }
     }
 
-    if (focusMode && targetChat && !targetChat.isSelfChat && !targetChat.isPlacementAlert) {
+    if (targetChatId === 'chat_placement_bot' && cleanText.trim()) {
+      requestDialogflowAI({
+        text: cleanText,
+        messages: [...(targetChat?.messages || []), newMsg],
+      }).then((dfRes) => {
+        const botReplyIso = new Date().toISOString();
+        const botMsg = {
+          id: `m_df_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          isSender: false,
+          senderName: 'Placement Bot (@placement_bot)',
+          text: dfRes.text,
+          dialogflowIntent: {
+            intent: dfRes.intent,
+            label: dfRes.intentLabel,
+            confidencePct: dfRes.confidencePct,
+            engine: dfRes.engine,
+          },
+          quickReplies: dfRes.quickReplies || [],
+          created_at: botReplyIso,
+          time: new Date(botReplyIso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase(),
+          read: activeChatIdRef.current === 'chat_placement_bot',
+        };
+        setChats((current) =>
+          current.map((c) =>
+            c.id === 'chat_placement_bot' ? { ...c, messages: [...c.messages, botMsg] } : c
+          )
+        );
+      });
+    }
+
+    if (focusMode && targetChat && !targetChat.isSelfChat && !targetChat.isPlacementAlert && targetChat.id !== 'chat_placement_bot') {
       setTimeout(async () => {
         const autoReplyText = await requestAI({
           mode: 'auto_reply',
@@ -3031,6 +3109,49 @@ export default function App() {
         );
       }, 1200);
     }
+  };
+
+  const handleRsvpEvent = (chatId, msgId, choice) => {
+    const targetChat = chatsRef.current.find((c) => c.id === chatId);
+    const targetMsg = targetChat?.messages?.find((m) => m.id === msgId);
+    if (!targetChat || !targetMsg?.event) return;
+
+    const actorId = userRef.current?.id || userRef.current?.username || 'me';
+    const prevRsvp = targetMsg.event.rsvp || { going: [], maybe: [], decline: [] };
+    const nextRsvp = {
+      going: (prevRsvp.going || []).filter((id) => id !== actorId),
+      maybe: (prevRsvp.maybe || []).filter((id) => id !== actorId),
+      decline: (prevRsvp.decline || []).filter((id) => id !== actorId),
+    };
+    if (nextRsvp[choice]) nextRsvp[choice].push(actorId);
+
+    setChats((prev) =>
+      prev.map((c) =>
+        c.id !== chatId
+          ? c
+          : {
+              ...c,
+              messages: c.messages.map((m) =>
+                m.id === msgId ? { ...m, event: { ...m.event, rsvp: nextRsvp } } : m
+              ),
+            }
+      )
+    );
+
+    if (targetChat.isSelfChat || targetChat.isPlacementAlert) return;
+    const envelope = `__NEXO_EVENT_RSVP__:${JSON.stringify({ msg_id: msgId, rsvp: nextRsvp })}`;
+    const wire = {
+      id: `rsvp_${Date.now()}`,
+      sender_id: userRef.current?.id,
+      content: envelope,
+      text: envelope,
+      created_at: new Date().toISOString(),
+    };
+    try {
+      nexoDbChannelRef.current?.send({ type: 'broadcast', event: 'new-message', payload: wire });
+      realtimeChannelRef.current?.send({ type: 'broadcast', event: 'new-message', payload: wire });
+    } catch {}
+    showToast(`RSVP updated: ${choice.toUpperCase()}`);
   };
 
   const handleSendMessage = async (payload) => {
@@ -3216,6 +3337,12 @@ export default function App() {
               onReadAll={handleReadAll}
               onAcceptRequest={handleAcceptRequest}
               onDeclineRequest={handleDeclineRequest}
+              onAskPlacementBot={(promptText) => {
+                setActiveNavTab('chats');
+                setActiveChatId('chat_placement_bot');
+                setMobilePane('chat');
+                if (promptText) sendMessageToChat('chat_placement_bot', { text: promptText });
+              }}
             />
           </div>
 
@@ -3259,6 +3386,11 @@ export default function App() {
               onBlockSender={handleBlockSender}
               onReportScam={handleReportScam}
               onAddYoutubeComment={handleAddYoutubeComment}
+              onRsvpEvent={handleRsvpEvent}
+              onQuickActionNavigate={(action) => {
+                if (action === 'open_meet') openHubTab('workspace', 'meet');
+                else if (action === 'open_prep') openHubTab('prep');
+              }}
             />
           </div>
 
