@@ -283,7 +283,9 @@ export default function ChatWindow({
   onReportScam,
   onAddYoutubeComment,
   onRsvpEvent,
-  onQuickActionNavigate
+  onQuickActionNavigate,
+  allChats = [],
+  currentUser = null
 }) {
   const {
     t,
@@ -1620,6 +1622,8 @@ export default function ChatWindow({
         chat={chat}
         focusMode={focusMode}
         onScheduleMessage={onScheduleMessage}
+        allChats={allChats}
+        currentUser={currentUser}
       />
 
       {/* Contextual AI Placement Assistant Modal */}

@@ -3469,6 +3469,8 @@ export default function App() {
               onReportScam={handleReportScam}
               onAddYoutubeComment={handleAddYoutubeComment}
               onRsvpEvent={handleRsvpEvent}
+              allChats={chats}
+              currentUser={user}
               onQuickActionNavigate={(action) => {
                 if (action === 'open_meet') openHubTab('workspace', 'meet');
                 else if (action === 'open_prep') openHubTab('prep');

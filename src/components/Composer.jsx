@@ -186,7 +186,9 @@ export default function Composer({
   onCancelReply,
   chat,
   focusMode,
-  onScheduleMessage
+  onScheduleMessage,
+  allChats = [],
+  currentUser = null
 }) {
   const { t } = useLanguage();
   const [text, setText] = useState('');
@@ -1819,6 +1821,8 @@ export default function Composer({
       {showContactModal && (
         <ShareContactModal
           isOpen={showContactModal}
+          allChats={allChats}
+          currentUser={currentUser}
           onClose={() => setShowContactModal(false)}
           onSubmit={(contactCard) => {
             onSendMessage({ text: '', contactCard });

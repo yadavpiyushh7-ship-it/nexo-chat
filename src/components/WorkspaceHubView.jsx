@@ -19,7 +19,16 @@ import {
   AlertCircle,
   RefreshCw,
   Presentation,
-  Copy
+  Copy,
+  Pencil,
+  Star,
+  Inbox,
+  Clock,
+  Send as SentIcon,
+  File as DraftIcon,
+  ChevronLeft,
+  ChevronRight,
+  Forward
 } from 'lucide-react';
 import { requestAI } from '../lib/aiClient';
 import {
@@ -32,6 +41,11 @@ import {
   sanitizeMeetUrl,
 } from '../lib/googleApis';
 import { getNextUpcomingSlot, computeScheduleRange } from '../utils/dateFormatters';
+import {
+  extractEmailContentParts,
+  resolveInlineCidImages,
+  buildSandboxedEmailDocument,
+} from '../utils/gmailParser';
 import { supabase } from '../lib/supabase';
 
 const ACTIVE_MEET_STORAGE_KEY = 'nexo_active_meet_v1';
@@ -41,30 +55,73 @@ const SAMPLE_PLACEMENT_EMAILS = [
     id: 'em_1',
     from: 'JECRC Training & Placement Cell <tpo@jecrc.edu>',
     subject: 'Shortlist & OA Link: 2027 Batch SDE Intern + PPO Drive',
-    date: 'Today, 9:05 am',
-    tag: 'Placement Drive',
+    date: '9:05 am',
+    tag: 'Inbox',
     unread: true,
+    starred: true,
+    labelIds: ['INBOX', 'UNREAD', 'STARRED'],
+    snippet: 'Registrations are open for the upcoming SDE Intern + Full-Time PPO recruitment drive (CTC 14–18 LPA). Eligibility: CGPA >= 7.5...',
     body: 'Dear B.Tech CSE (AI & ML) Students,\n\nRegistrations are open for the upcoming SDE Intern + Full-Time PPO recruitment drive (CTC 14–18 LPA). Eligibility: CGPA >= 7.5 with zero active backlogs.\n\nOnline Assessment Date: Saturday, 10:00 AM IST on HackerRank (2 DSA Medium/Hard + 1 SQL query).\nPortal Link: https://placements.jecrc.edu/drives/2027-sde\n\nPlease verify your resume PDF before Friday 6:00 PM.',
+    htmlBody: `<div style="max-width:560px;margin:8px auto;border:1px solid #E0E0E0;border-radius:8px;overflow:hidden;background:#FFFFFF;font-family:'Google Sans','Roboto',Arial,sans-serif;">
+      <div style="padding:20px 24px 12px;border-bottom:1px solid #F1F3F4;">
+        <div style="font-size:18px;font-weight:700;color:#1F1F1F;">JECRC Training &amp; Placement Cell</div>
+        <div style="font-size:13px;color:#5F6368;margin-top:4px;">2027 Batch Campus Recruitment Notification</div>
+      </div>
+      <div style="padding:20px 24px;color:#1F1F1F;font-size:14px;line-height:1.6;">
+        <p style="margin:0 0 12px;">Dear B.Tech CSE (AI &amp; ML) Students,</p>
+        <p style="margin:0 0 14px;">Registrations are open for the upcoming <strong>SDE Intern + Full-Time PPO</strong> recruitment drive (CTC 14–18 LPA). Eligibility requires <strong>CGPA &ge; 7.5</strong> with zero active backlogs.</p>
+        <div style="background:#F8F9FA;border:1px solid #E0E0E0;border-radius:6px;padding:12px 14px;margin:0 0 18px;font-size:13px;">
+          <strong>Online Assessment:</strong> Saturday, 10:00 AM IST on HackerRank (2 DSA Medium/Hard + 1 SQL query)
+        </div>
+        <a href="https://placements.jecrc.edu/drives/2027-sde" target="_blank" style="display:inline-block;background:#0B57D0;color:#FFFFFF;text-decoration:none;font-weight:600;font-size:13px;padding:10px 20px;border-radius:6px;">Open OA Portal</a>
+        <p style="margin:18px 0 0;font-size:12.5px;color:#5F6368;">Please verify your resume PDF before Friday 6:00 PM.</p>
+      </div>
+    </div>`,
   },
   {
     id: 'em_2',
     from: 'University Campus Recruitment <careers@techcorp.io>',
     subject: 'Technical Interview Slot Confirmation — AI & Backend Engineering',
-    date: 'Yesterday, 4:30 pm',
-    tag: 'Interview',
+    date: 'Yesterday',
+    tag: 'Inbox',
     unread: false,
+    starred: false,
+    labelIds: ['INBOX'],
+    snippet: 'Thank you for submitting your Nexo Capstone portfolio. We would like to schedule your 45-minute Technical Round covering DSA...',
     body: 'Hi Piyush,\n\nThank you for submitting your Nexo Capstone portfolio. We would like to schedule your 45-minute Technical Round covering DSA, DBMS Indexing, and System Architecture.\n\nPlease confirm availability for Thursday 3:00 PM IST via Google Meet.',
+    htmlBody: `<div style="max-width:560px;margin:8px auto;border:1px solid #E0E0E0;border-radius:8px;padding:22px 24px;background:#FFFFFF;font-family:'Google Sans','Roboto',Arial,sans-serif;color:#1F1F1F;font-size:14px;line-height:1.6;">
+      <div style="font-size:17px;font-weight:700;color:#1F1F1F;margin-bottom:12px;">Technical Interview Invitation</div>
+      <p style="margin:0 0 12px;">Hi Piyush,</p>
+      <p style="margin:0 0 14px;">Thank you for submitting your <strong>Nexo Capstone</strong> portfolio. We would like to schedule your 45-minute Technical Round covering DSA, DBMS Indexing, and System Architecture.</p>
+      <a href="https://meet.google.com" target="_blank" style="display:inline-block;background:#0B57D0;color:#FFFFFF;text-decoration:none;font-weight:600;font-size:13px;padding:9px 18px;border-radius:6px;">Confirm Interview Slot</a>
+    </div>`,
   },
   {
     id: 'em_3',
     from: 'GitHub Campus Experts <campus@github.com>',
     subject: 'Open Source & Portfolio Audit Checklist for 2027 Grads',
     date: '22 Nov',
-    tag: 'Career Prep',
+    tag: 'Inbox',
     unread: false,
+    starred: true,
+    labelIds: ['INBOX', 'STARRED'],
+    snippet: 'Make sure every pinned repository includes a clear architecture diagram, live demo URL, benchmark metrics, and reproducible setup steps...',
     body: 'Make sure every pinned repository includes a clear architecture diagram, live demo URL, benchmark metrics, and reproducible setup steps before recruiter screening.',
+    htmlBody: '',
   },
 ];
+
+function GmailEmblemIcon() {
+  return (
+    <svg width="24" height="18" viewBox="0 0 24 18" aria-hidden="true" className="flex-shrink-0">
+      <path fill="#4285F4" d="M1.64 18h3.82V8.73L0 4.64v11.72C0 17.27.73 18 1.64 18Z" />
+      <path fill="#34A853" d="M18.54 18h3.82c.91 0 1.64-.73 1.64-1.64V4.64l-5.46 4.09V18Z" />
+      <path fill="#FBBC04" d="M18.54 1.64v7.09L24 4.64V2.45C24 .43 21.69-.72 20.07.49l-1.53 1.15Z" />
+      <path fill="#EA4335" d="M5.46 8.73V1.64L12 6.55l6.54-4.91v7.09L12 13.64 5.46 8.73Z" />
+      <path fill="#C5221F" d="M0 2.45v2.19l5.46 4.09V1.64L3.93.49C2.31-.72 0 .43 0 2.45Z" />
+    </svg>
+  );
+}
 
 function GoogleGIcon() {
   return (
@@ -101,33 +158,6 @@ function encodeMimeEmailBase64Url({ to, subject, body }) {
 
   const base64 = btoa(unescape(encodeURIComponent(mime)));
   return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function decodeBase64UrlUtf8(data) {
-  if (!data) return '';
-  try {
-    const padded = data.replace(/-/g, '+').replace(/_/g, '/');
-    return decodeURIComponent(escape(atob(padded)));
-  } catch {
-    return '';
-  }
-}
-
-function extractPlainTextFromPayload(payload) {
-  if (!payload) return '';
-  if (payload.mimeType === 'text/plain' && payload.body?.data) {
-    return decodeBase64UrlUtf8(payload.body.data);
-  }
-  if (Array.isArray(payload.parts)) {
-    for (const part of payload.parts) {
-      const found = extractPlainTextFromPayload(part);
-      if (found) return found;
-    }
-  }
-  if (payload.body?.data && payload.mimeType === 'text/html') {
-    return decodeBase64UrlUtf8(payload.body.data).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-  }
-  return '';
 }
 
 function ensureGisScriptLoaded() {
@@ -183,10 +213,13 @@ export default function WorkspaceHubView({
   const [exportingSlides, setExportingSlides] = useState(false);
   const [exportedSlidesUrl, setExportedSlidesUrl] = useState('');
 
-  // Gmail State
+  // Gmail State (Material 3 Folders, Pagination, HTML Reader)
   const [emails, setEmails] = useState(SAMPLE_PLACEMENT_EMAILS);
   const [emailSearch, setEmailSearch] = useState('');
+  const [activeGmailFolder, setActiveGmailFolder] = useState('INBOX'); // 'INBOX' | 'STARRED' | 'SNOOZED' | 'SENT' | 'DRAFT'
+  const [gmailPage, setGmailPage] = useState(0);
   const [selectedEmail, setSelectedEmail] = useState(SAMPLE_PLACEMENT_EMAILS[0]);
+  const [iframeHeight, setIframeHeight] = useState(320);
   const [emailSummary, setEmailSummary] = useState('');
   const [summarizingEmail, setSummarizingEmail] = useState(false);
 
@@ -310,9 +343,9 @@ export default function WorkspaceHubView({
 
   useEffect(() => {
     if (googleToken) {
-      fetchLiveGmailInbox(googleToken);
+      fetchLiveGmailInbox(googleToken, activeGmailFolder);
     }
-  }, [googleToken]);
+  }, [googleToken, activeGmailFolder]);
 
   const handleExportMoMToSlides = async () => {
     if (!momOutput) return;
@@ -343,11 +376,18 @@ export default function WorkspaceHubView({
     }
   };
 
-  const fetchLiveGmailInbox = async (accessToken) => {
+  const fetchLiveGmailInbox = async (accessToken, folderId = activeGmailFolder, customQuery = '') => {
     setSyncingInbox(true);
     try {
+      const params = new URLSearchParams({ maxResults: '25' });
+      if (folderId && folderId !== 'SNOOZED') {
+        params.set('labelIds', folderId);
+      }
+      if (customQuery.trim()) {
+        params.set('q', customQuery.trim());
+      }
       const listRes = await fetch(
-        'https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=15',
+        `https://gmail.googleapis.com/gmail/v1/users/me/messages?${params.toString()}`,
         { headers: { Authorization: `Bearer ${accessToken}` } }
       );
       if (!listRes.ok) {
@@ -361,7 +401,7 @@ export default function WorkspaceHubView({
       }
 
       const detailed = await Promise.all(
-        listJson.messages.slice(0, 15).map(async (m) => {
+        listJson.messages.slice(0, 25).map(async (m) => {
           const r = await fetch(
             `https://gmail.googleapis.com/gmail/v1/users/me/messages/${m.id}?format=full`,
             { headers: { Authorization: `Bearer ${accessToken}` } }
@@ -370,24 +410,57 @@ export default function WorkspaceHubView({
           const d = await r.json();
           const headers = d.payload?.headers || [];
           const getH = (n) => headers.find((h) => h.name?.toLowerCase() === n)?.value || '';
-          const decodedBody = extractPlainTextFromPayload(d.payload);
+          const parts = extractEmailContentParts(d.payload, { html: '', text: '', cids: [] });
+          const resolvedHtml = parts.html
+            ? await resolveInlineCidImages({
+                messageId: d.id,
+                html: parts.html,
+                cids: parts.cids,
+                accessToken,
+              })
+            : '';
+          const rawDate = getH('date');
+          let formattedDate = rawDate?.slice(0, 16) || 'Recent';
+          if (rawDate) {
+            const parsedDt = new Date(rawDate);
+            if (!Number.isNaN(parsedDt.getTime())) {
+              const now = new Date();
+              const sameDay =
+                parsedDt.getFullYear() === now.getFullYear() &&
+                parsedDt.getMonth() === now.getMonth() &&
+                parsedDt.getDate() === now.getDate();
+              formattedDate = sameDay
+                ? parsedDt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase()
+                : parsedDt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+            }
+          }
+          const plainFallback =
+            parts.text ||
+            (resolvedHtml
+              ? resolvedHtml.replace(/<style[\s\S]*?<\/style>/gi, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+              : '') ||
+            d.snippet ||
+            '';
           return {
             id: d.id,
             from: getH('from') || 'Gmail Sender',
             subject: getH('subject') || '(No Subject)',
-            date: getH('date')?.slice(0, 22) || 'Recent',
-            tag: d.labelIds?.includes('SENT') ? 'Sent' : 'Gmail Inbox',
+            date: formattedDate,
+            tag: d.labelIds?.includes('SENT') ? 'Sent' : d.labelIds?.includes('DRAFT') ? 'Draft' : 'Inbox',
+            labelIds: d.labelIds || ['INBOX'],
             unread: d.labelIds?.includes('UNREAD') || false,
-            body: decodedBody || d.snippet || 'Open email inside Gmail.',
+            starred: d.labelIds?.includes('STARRED') || false,
+            snippet: d.snippet || plainFallback.slice(0, 110),
+            body: plainFallback,
+            htmlBody: resolvedHtml,
           };
         })
       );
 
       const clean = detailed.filter(Boolean);
-      if (clean.length > 0) {
-        setEmails(clean);
-        setSelectedEmail(clean[0]);
-      }
+      setEmails(clean);
+      setGmailPage(0);
+      setSelectedEmail(clean[0] || null);
     } catch (err) {
       console.warn('Gmail inbox sync error:', err);
       onShowToast?.(err?.message || 'Unable to sync Gmail inbox');
@@ -714,6 +787,10 @@ export default function WorkspaceHubView({
   };
 
   const filteredEmails = emails.filter((em) => {
+    if (!googleToken && activeGmailFolder === 'STARRED' && !em.starred) return false;
+    if (!googleToken && activeGmailFolder === 'SENT' && !em.labelIds?.includes('SENT')) return false;
+    if (!googleToken && activeGmailFolder === 'DRAFT' && !em.labelIds?.includes('DRAFT')) return false;
+    if (!googleToken && activeGmailFolder === 'SNOOZED') return false;
     const q = emailSearch.toLowerCase();
     return (
       !q ||
@@ -723,48 +800,73 @@ export default function WorkspaceHubView({
     );
   });
 
+  const pageSize = 25;
+  const pagedEmails = filteredEmails.slice(gmailPage * pageSize, (gmailPage + 1) * pageSize);
+  const unreadInboxCount = emails.filter((e) => e.unread).length;
+
+  const gmailFolders = [
+    { id: 'INBOX', label: 'Inbox', icon: Inbox, badge: unreadInboxCount || null },
+    { id: 'STARRED', label: 'Starred', icon: Star, badge: null },
+    { id: 'SNOOZED', label: 'Snoozed', icon: Clock, badge: null },
+    { id: 'SENT', label: 'Sent', icon: SentIcon, badge: null },
+    { id: 'DRAFT', label: 'Drafts', icon: DraftIcon, badge: null },
+  ];
+
+  const openForwardModalForEmail = (em) => {
+    if (!em) return;
+    setComposeError('');
+    setComposeTo('');
+    setComposeSubject(em.subject.startsWith('Fwd:') ? em.subject : `Fwd: ${em.subject}`);
+    setComposeBody(
+      `\n\n---------- Forwarded message ---------\nFrom: ${em.from}\nDate: ${em.date}\nSubject: ${em.subject}\n\n${em.body}`
+    );
+    setComposeOpen(true);
+  };
+
   return (
-    <div className="flex-1 h-full flex flex-col bg-white dark:bg-[#0b141a] overflow-hidden">
-      {/* Balanced Two-Column Header: Left Title/Status/Tabs | Right Aesthetic Continue with Google Bar */}
-      <div className="min-h-[68px] px-4 sm:px-6 py-2.5 bg-white dark:bg-[#111b21] border-b border-[#e9edef] dark:border-[#222e35] flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
-        {/* Left Column: Title, API Status & Sub-Tab Switcher */}
-        <div className="flex flex-wrap items-center gap-4 min-w-0">
-          <div className="min-w-0">
-            <h2 className="text-[17px] font-bold text-[#111b21] dark:text-white truncate">
-              Google Workspace Hub
-            </h2>
-            <div className="flex items-center gap-1.5 text-[11.5px]">
-              <span
-                className={`w-2 h-2 rounded-full flex-shrink-0 ${
-                  isSignedIn ? 'bg-emerald-500 animate-pulse' : 'bg-[#8696a0]'
-                }`}
-              />
-              <span className={isSignedIn ? 'text-emerald-600 dark:text-emerald-400 font-semibold truncate' : 'text-[#667781] dark:text-[#8696a0] truncate'}>
-                {isSignedIn ? 'Connected to Gmail API' : 'Connect Google for live Gmail & Meet sync'}
+    <div
+      className="flex-1 h-full flex flex-col bg-[#F6F8FC] dark:bg-[#0b141a] overflow-hidden"
+      style={{ fontFamily: "'Google Sans', 'Roboto', Arial, sans-serif" }}
+    >
+      {/* Top Bar: Material 3 Gmail Header when activeTab === 'gmail', or Workspace Meet Header */}
+      <div className="min-h-[64px] px-4 sm:px-5 py-2 bg-[#F6F8FC] dark:bg-[#111b21] border-b border-[#E0E0E0]/80 dark:border-[#222e35] flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
+        {/* Left Column: Gmail Emblem / Workspace Title + Mode Switcher */}
+        <div className="flex items-center gap-3.5 min-w-0">
+          {activeTab === 'gmail' ? (
+            <div className="flex items-center gap-2.5 pr-1">
+              <GmailEmblemIcon />
+              <span className="text-[21px] font-medium tracking-tight text-[#444746] dark:text-white">
+                Gmail
               </span>
             </div>
-          </div>
+          ) : (
+            <div className="min-w-0">
+              <h2 className="text-[17px] font-bold text-[#111b21] dark:text-white truncate">
+                Google Workspace Hub
+              </h2>
+            </div>
+          )}
 
-          <div className="flex bg-white dark:bg-[#111b21] p-1 rounded-xl border border-black/5 dark:border-white/10">
+          <div className="flex bg-white/90 dark:bg-[#202c33] p-1 rounded-full border border-black/10 dark:border-white/10">
             <button
               type="button"
               onClick={() => setActiveTab('gmail')}
-              className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer transition-all ${
+              className={`px-3 py-1 rounded-full text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer transition-all ${
                 activeTab === 'gmail'
-                  ? 'bg-[#0055ff] text-white shadow-xs'
-                  : 'text-[#54656f] dark:text-[#8696a0]'
+                  ? 'bg-[#C2E7FF] text-[#001D35] shadow-xs'
+                  : 'text-[#444746] dark:text-[#8696a0]'
               }`}
             >
               <Mail className="w-3.5 h-3.5" />
-              <span>Gmail Sync</span>
+              <span>Gmail</span>
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('meet')}
-              className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer transition-all ${
+              className={`px-3 py-1 rounded-full text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer transition-all ${
                 activeTab === 'meet'
-                  ? 'bg-[#0055ff] text-white shadow-xs'
-                  : 'text-[#54656f] dark:text-[#8696a0]'
+                  ? 'bg-[#0B57D0] text-white shadow-xs'
+                  : 'text-[#444746] dark:text-[#8696a0]'
               }`}
             >
               <Video className="w-3.5 h-3.5" />
@@ -773,38 +875,94 @@ export default function WorkspaceHubView({
           </div>
         </div>
 
-        {/* Right Column: Apple-Inspired "Continue with Google" Auth Pill Bar */}
+        {/* Center Full-Width #EAF1FB Search mail Pill (in Gmail view) */}
+        {activeTab === 'gmail' && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (googleToken) fetchLiveGmailInbox(googleToken, activeGmailFolder, emailSearch);
+            }}
+            className="flex-1 min-w-[210px] max-w-xl"
+          >
+            <div className="relative flex items-center">
+              <Search className="w-4 h-4 absolute left-4 text-[#444746] dark:text-[#8696a0]" />
+              <input
+                type="text"
+                value={emailSearch}
+                onChange={(e) => setEmailSearch(e.target.value)}
+                placeholder="Search mail"
+                className="w-full pl-11 pr-8 py-2.5 rounded-full bg-[#EAF1FB] dark:bg-[#202c33] text-[14px] text-[#1F1F1F] dark:text-white placeholder-[#444746] dark:placeholder-[#8696a0] focus:outline-none focus:bg-white dark:focus:bg-[#2a3942] focus:shadow-sm transition-all"
+              />
+              {emailSearch && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEmailSearch('');
+                    if (googleToken) fetchLiveGmailInbox(googleToken, activeGmailFolder, '');
+                  }}
+                  className="absolute right-3 text-[#444746] hover:text-[#1F1F1F] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </form>
+        )}
+
+        {/* Right Column: Pagination + Connected Google Account Pill */}
         <div className="flex items-center gap-2 ml-auto">
+          {activeTab === 'gmail' && (
+            <div className="hidden lg:flex items-center gap-1 text-[12px] text-[#444746] dark:text-[#8696a0] mr-1 font-numeric">
+              <span>
+                {filteredEmails.length === 0
+                  ? '0 of 0'
+                  : `${gmailPage * pageSize + 1}–${Math.min((gmailPage + 1) * pageSize, filteredEmails.length)} of ${filteredEmails.length}`}
+              </span>
+              <button
+                type="button"
+                disabled={gmailPage === 0}
+                onClick={() => setGmailPage((p) => Math.max(0, p - 1))}
+                className="p-1.5 rounded-full hover:bg-black/5 disabled:opacity-35 cursor-pointer"
+                title="Newer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                disabled={(gmailPage + 1) * pageSize >= filteredEmails.length}
+                onClick={() => setGmailPage((p) => p + 1)}
+                className="p-1.5 rounded-full hover:bg-black/5 disabled:opacity-35 cursor-pointer"
+                title="Older"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           {isSignedIn ? (
-            <div className="h-[40px] pl-1.5 pr-2 rounded-full bg-white/95 dark:bg-[#111b21]/95 backdrop-blur-md border border-emerald-500/35 shadow-sm flex items-center gap-2.5 max-w-full">
+            <div className="h-[38px] pl-1.5 pr-2 rounded-full bg-white dark:bg-[#202c33] border border-[#E0E0E0] dark:border-white/10 shadow-xs flex items-center gap-2 max-w-full">
               {googleUser.picture ? (
                 <img
                   src={googleUser.picture}
                   alt={googleUser.name || 'Google Profile'}
-                  className="w-7 h-7 rounded-full object-cover flex-shrink-0"
+                  className="w-6.5 h-6.5 rounded-full object-cover flex-shrink-0"
                 />
               ) : (
-                <div className="w-7 h-7 rounded-full bg-[#0055ff] text-white text-[12px] font-bold flex items-center justify-center flex-shrink-0">
+                <div className="w-6.5 h-6.5 rounded-full bg-[#0B57D0] text-white text-[11px] font-bold flex items-center justify-center flex-shrink-0">
                   {(googleUser.email || 'G').charAt(0).toUpperCase()}
                 </div>
               )}
 
-              <div className="flex flex-col min-w-0 leading-tight">
-                <span className="text-[12px] font-semibold text-[#111b21] dark:text-white truncate max-w-[165px]">
-                  {googleUser.email}
-                </span>
-                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  <span>Live Synced</span>
-                </span>
-              </div>
+              <span className="text-[12px] font-medium text-[#1F1F1F] dark:text-white truncate max-w-[140px]">
+                {googleUser.email}
+              </span>
 
               <button
                 type="button"
-                onClick={() => fetchLiveGmailInbox(googleToken)}
+                onClick={() => fetchLiveGmailInbox(googleToken, activeGmailFolder, emailSearch)}
                 disabled={syncingInbox}
-                className="p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#54656f] dark:text-[#aebac1] cursor-pointer transition-colors"
-                title="Refresh Gmail Inbox"
+                className="p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#444746] dark:text-[#aebac1] cursor-pointer"
+                title="Refresh Gmail"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${syncingInbox ? 'animate-spin' : ''}`} />
               </button>
@@ -812,7 +970,7 @@ export default function WorkspaceHubView({
               <button
                 type="button"
                 onClick={handleGoogleSignOut}
-                className="p-1.5 rounded-full hover:bg-rose-50 dark:hover:bg-rose-500/15 text-[#54656f] hover:text-rose-600 dark:text-[#aebac1] dark:hover:text-rose-400 cursor-pointer transition-colors"
+                className="p-1 rounded-full hover:bg-rose-50 dark:hover:bg-rose-500/15 text-[#444746] hover:text-rose-600 dark:text-[#aebac1] cursor-pointer"
                 title="Sign out from Google"
               >
                 <LogOut className="w-3.5 h-3.5" />
@@ -823,10 +981,10 @@ export default function WorkspaceHubView({
               type="button"
               onClick={handleContinueWithGoogle}
               disabled={authLoading}
-              className="h-[40px] px-4 rounded-full bg-white/95 dark:bg-[#111b21]/95 backdrop-blur-md border border-slate-200/90 dark:border-white/15 shadow-sm hover:shadow-md hover:-translate-y-0.5 active:translate-y-0 transition-all flex items-center gap-2.5 cursor-pointer disabled:opacity-60"
+              className="h-[38px] px-4 rounded-full bg-white dark:bg-[#202c33] border border-[#E0E0E0] dark:border-white/15 shadow-xs hover:shadow-sm transition-all flex items-center gap-2 cursor-pointer disabled:opacity-60"
             >
-              {authLoading ? <Loader2 className="w-4 h-4 animate-spin text-[#0055ff]" /> : <GoogleGIcon />}
-              <span className="text-[13px] font-medium text-[#111b21] dark:text-[#e9edef] whitespace-nowrap">
+              {authLoading ? <Loader2 className="w-4 h-4 animate-spin text-[#0B57D0]" /> : <GoogleGIcon />}
+              <span className="text-[12.5px] font-medium text-[#1F1F1F] dark:text-[#e9edef] whitespace-nowrap">
                 Continue with Google
               </span>
             </button>
@@ -836,46 +994,71 @@ export default function WorkspaceHubView({
 
       {/* Main Content */}
       {activeTab === 'gmail' ? (
-        <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
-          {/* Left Pane: Gmail List + Compose + Search */}
-          <div className="w-full md:w-[340px] lg:w-[380px] border-b md:border-b-0 md:border-r border-[#d1d7db] dark:border-[#2a3942] bg-white dark:bg-[#111b21] flex flex-col max-h-[42vh] md:max-h-full">
-            <div className="p-3 border-b border-[#d1d7db]/40 dark:border-[#2a3942]/60 flex items-center gap-2">
-              <div className="relative flex-1">
-                <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#8696a0]" />
-                <input
-                  type="text"
-                  value={emailSearch}
-                  onChange={(e) => setEmailSearch(e.target.value)}
-                  placeholder="Search Gmail inbox..."
-                  className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[12.5px] text-[#111b21] dark:text-white focus:outline-none"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setComposeError('');
-                  setComposeOpen(true);
-                }}
-                className="px-3 py-1.5 rounded-xl bg-[#0055ff] text-white text-[12px] font-semibold flex items-center gap-1 cursor-pointer flex-shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Compose</span>
-              </button>
-            </div>
+        <div className="flex-1 flex flex-col md:flex-row overflow-hidden bg-[#F6F8FC] dark:bg-[#0b141a]">
+          {/* Left Material 3 Folder Sidebar */}
+          <div className="w-full md:w-48 lg:w-52 px-3 py-3 flex md:flex-col gap-2 overflow-x-auto md:overflow-x-visible flex-shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setComposeError('');
+                setComposeTo('');
+                setComposeSubject('');
+                setComposeBody('');
+                setComposeOpen(true);
+              }}
+              className="px-4 py-3 rounded-2xl bg-[#C2E7FF] hover:bg-[#b2dcf9] text-[#001D35] text-[13.5px] font-semibold shadow-xs hover:shadow-md flex items-center gap-2.5 cursor-pointer transition-all flex-shrink-0 w-fit md:w-fit"
+            >
+              <Pencil className="w-4 h-4" />
+              <span>Compose</span>
+            </button>
 
-            <div className="flex-1 overflow-y-auto divide-y divide-[#d1d7db]/30 dark:divide-[#2a3942]/40">
+            <nav className="flex md:flex-col gap-1 flex-1">
+              {gmailFolders.map((folder) => {
+                const FolderIcon = folder.icon;
+                const active = activeGmailFolder === folder.id;
+                return (
+                  <button
+                    key={folder.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveGmailFolder(folder.id);
+                      setGmailPage(0);
+                    }}
+                    className={`px-3.5 py-2 rounded-full text-[13px] flex items-center justify-between gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-[#D3E3FD] dark:bg-[#004a77] text-[#001D35] dark:text-white font-bold'
+                        : 'text-[#444746] dark:text-[#aebac1] hover:bg-black/5 dark:hover:bg-white/5 font-medium'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <FolderIcon className="w-4 h-4" />
+                      <span>{folder.label}</span>
+                    </span>
+                    {folder.badge ? (
+                      <span className="text-[11.5px] font-bold font-numeric">{folder.badge}</span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+
+          {/* Center-Left Compact Gmail Thread List */}
+          <div className="w-full md:w-[320px] lg:w-[350px] md:my-2 md:rounded-2xl bg-white dark:bg-[#111b21] border border-[#E0E0E0]/80 dark:border-[#222e35] flex flex-col max-h-[34vh] md:max-h-full overflow-hidden flex-shrink-0">
+            <div className="flex-1 overflow-y-auto divide-y divide-[#F1F3F4] dark:divide-[#222e35]">
               {syncingInbox ? (
-                <div className="p-8 flex flex-col items-center justify-center gap-2 text-[13px] text-[#8696a0]">
-                  <Loader2 className="w-5 h-5 animate-spin text-[#0055ff]" />
-                  <span>Syncing messages from Gmail API...</span>
+                <div className="p-8 flex flex-col items-center justify-center gap-2 text-[13px] text-[#5F6368]">
+                  <Loader2 className="w-5 h-5 animate-spin text-[#0B57D0]" />
+                  <span>Syncing {activeGmailFolder.toLowerCase()} from Gmail API...</span>
                 </div>
-              ) : filteredEmails.length === 0 ? (
-                <div className="p-8 text-center text-[13px] text-[#8696a0]">
-                  No emails found.
+              ) : pagedEmails.length === 0 ? (
+                <div className="p-8 text-center text-[13px] text-[#5F6368] dark:text-[#8696a0]">
+                  No conversations in {activeGmailFolder.toLowerCase()}.
                 </div>
               ) : (
-                filteredEmails.map((em) => {
+                pagedEmails.map((em) => {
                   const isSelected = selectedEmail?.id === em.id;
+                  const senderShort = em.from.split('<')[0].trim().replace(/"/g, '') || em.from;
                   return (
                     <div
                       key={em.id}
@@ -886,22 +1069,44 @@ export default function WorkspaceHubView({
                         setReplyError('');
                         setEmails((prev) => prev.map((x) => (x.id === em.id ? { ...x, unread: false } : x)));
                       }}
-                      className={`p-3.5 cursor-pointer transition-colors ${
-                        isSelected ? 'bg-[#0055ff]/10 dark:bg-[#202c33]' : 'hover:bg-[#f5f6f6] dark:hover:bg-[#202c33]/50'
+                      className={`px-3.5 py-2.5 cursor-pointer transition-colors flex items-start gap-2.5 ${
+                        isSelected
+                          ? 'bg-[#D3E3FD]/45 dark:bg-[#202c33]'
+                          : em.unread
+                          ? 'bg-white dark:bg-[#111b21] hover:bg-[#F2F6FC] dark:hover:bg-[#202c33]/50'
+                          : 'bg-[#F8FAFD]/70 dark:bg-[#111b21]/90 hover:bg-[#F2F6FC] dark:hover:bg-[#202c33]/50'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="px-2 py-0.5 rounded-full bg-[#00a884]/10 text-[#00a884] text-[10.5px] font-bold">
-                          {em.tag}
-                        </span>
-                        <span className="font-numeric text-[11px] text-[#8696a0]">{em.date}</span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEmails((prev) =>
+                            prev.map((x) => (x.id === em.id ? { ...x, starred: !x.starred } : x))
+                          );
+                        }}
+                        className="mt-0.5 text-[#5F6368] hover:text-amber-500 cursor-pointer flex-shrink-0"
+                        title={em.starred ? 'Starred' : 'Not starred'}
+                      >
+                        <Star className={`w-4 h-4 ${em.starred ? 'text-amber-500 fill-amber-400' : ''}`} />
+                      </button>
+
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`text-[13px] truncate ${em.unread ? 'font-bold text-[#1F1F1F] dark:text-white' : 'font-medium text-[#444746] dark:text-[#e9edef]'}`}>
+                            {senderShort}
+                          </span>
+                          <span className={`font-numeric text-[11px] flex-shrink-0 ${em.unread ? 'font-bold text-[#1F1F1F] dark:text-white' : 'text-[#5F6368] dark:text-[#8696a0]'}`}>
+                            {em.date}
+                          </span>
+                        </div>
+                        <p className={`text-[12.5px] truncate ${em.unread ? 'font-bold text-[#1F1F1F] dark:text-white' : 'font-normal text-[#1F1F1F] dark:text-[#e9edef]'}`}>
+                          {em.subject}
+                        </p>
+                        <p className="text-[11.5px] text-[#5F6368] dark:text-[#8696a0] truncate mt-0.5">
+                          {em.snippet || em.body}
+                        </p>
                       </div>
-                      <h4 className={`text-[13.5px] truncate select-text cursor-text ${em.unread ? 'font-bold text-[#111b21] dark:text-white' : 'font-semibold text-[#111b21] dark:text-[#e9edef]'}`}>
-                        {em.subject}
-                      </h4>
-                      <p className="text-[11.5px] text-[#667781] dark:text-[#8696a0] truncate mt-0.5 select-text cursor-text">
-                        {em.from}
-                      </p>
                     </div>
                   );
                 })
@@ -909,74 +1114,124 @@ export default function WorkspaceHubView({
             </div>
           </div>
 
-          {/* Right Pane: Email Reader + AI Actions */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 pb-24 md:pb-6">
-            {selectedEmail && (
-              <div className="bg-white dark:bg-[#111b21] rounded-2xl p-5 sm:p-6 border border-black/5 dark:border-white/10 shadow-sm space-y-4 max-w-3xl">
-                <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-[#e9edef] dark:border-[#222e35]">
+          {/* Right Pane: #FFFFFF Rounded-2xl Reading Container + HTML Iframe + Reply/Forward Pills */}
+          <div className="flex-1 overflow-y-auto p-3 sm:p-4 md:pr-5 pb-24 md:pb-6">
+            {selectedEmail ? (
+              <div className="bg-white dark:bg-[#111b21] rounded-2xl p-5 sm:p-6 border border-[#E0E0E0]/80 dark:border-white/10 shadow-xs space-y-4 max-w-4xl">
+                <div className="flex flex-wrap items-start justify-between gap-3 pb-3.5 border-b border-[#E0E0E0]/70 dark:border-[#222e35]">
                   <div className="min-w-0 flex-1 select-text cursor-text">
-                    <h3 className="text-[18px] font-bold text-[#111b21] dark:text-[#e9edef]">
-                      {selectedEmail.subject}
-                    </h3>
-                    <p className="text-[12.5px] text-[#667781] dark:text-[#8696a0] mt-1">
-                      From: <span className="font-semibold text-[#111b21] dark:text-[#e9edef]">{selectedEmail.from}</span> • <span className="font-numeric">{selectedEmail.date}</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-[20px] font-normal text-[#1F1F1F] dark:text-[#e9edef] leading-snug">
+                        {selectedEmail.subject}
+                      </h3>
+                      <span className="px-2 py-0.5 rounded bg-[#EEEEEE] dark:bg-[#202c33] text-[#444746] dark:text-[#aebac1] text-[11px] font-medium">
+                        {selectedEmail.tag}
+                      </span>
+                    </div>
+                    <p className="text-[12.5px] text-[#5F6368] dark:text-[#8696a0] mt-1.5">
+                      <span className="font-semibold text-[#1F1F1F] dark:text-[#e9edef]">{selectedEmail.from}</span> • <span className="font-numeric">{selectedEmail.date}</span>
                     </p>
                   </div>
-                  <select
-                    value={targetChatId}
-                    onChange={(e) => setTargetChatId(e.target.value)}
-                    className="px-2.5 py-1.5 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[11.5px] font-semibold text-[#111b21] dark:text-white border border-[#e9edef] dark:border-[#222e35]"
-                  >
-                    {chats.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        Target: {c.name}
-                      </option>
-                    ))}
-                  </select>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSummarizeEmail}
+                      disabled={summarizingEmail}
+                      className="px-3 py-1.5 rounded-full bg-[#EAF1FB] hover:bg-[#D3E3FD] text-[#0B57D0] text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {summarizingEmail ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                      <span>AI Summarize</span>
+                    </button>
+                  </div>
                 </div>
 
-                <div className="text-[14px] text-[#111b21] dark:text-[#e9edef] whitespace-pre-wrap leading-relaxed select-text cursor-text">
-                  {selectedEmail.body}
+                {/* Real text/html Email Sandboxed Renderer */}
+                <div className="rounded-xl overflow-hidden border border-[#E0E0E0]/60 bg-white">
+                  <iframe
+                    key={selectedEmail.id}
+                    title={selectedEmail.subject}
+                    sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+                    srcDoc={buildSandboxedEmailDocument({
+                      html: selectedEmail.htmlBody,
+                      text: selectedEmail.body,
+                    })}
+                    onLoad={(e) => {
+                      try {
+                        const doc = e.currentTarget?.contentDocument;
+                        const nextH = doc?.documentElement?.scrollHeight || doc?.body?.scrollHeight || 280;
+                        setIframeHeight(Math.max(240, Math.min(nextH + 24, 1600)));
+                      } catch {}
+                    }}
+                    style={{ height: `${iframeHeight}px` }}
+                    className="w-full border-0 bg-white block"
+                  />
                 </div>
 
-                {/* Action Buttons */}
-                <div className="flex flex-wrap items-center gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={handleSummarizeEmail}
-                    disabled={summarizingEmail}
-                    className="px-3.5 py-2 rounded-xl bg-[#00a884] hover:bg-[#008f6f] text-white text-[12.5px] font-semibold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {summarizingEmail ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                    <span>AI Summarize</span>
-                  </button>
+                {/* Gmail Signature Reply / Forward Pill Buttons + Nexo Chat Forwarder */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReplyOpen(true);
+                        setReplyError('');
+                      }}
+                      className="px-5 py-2 rounded-full border border-[#747775]/50 hover:bg-[#F2F6FC] dark:hover:bg-[#202c33] text-[#444746] dark:text-[#e9edef] text-[13px] font-medium inline-flex items-center gap-2 cursor-pointer transition-colors"
+                    >
+                      <Reply className="w-4 h-4" />
+                      <span>Reply</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={handleDraftAIReply}
-                    className="px-3.5 py-2 rounded-xl bg-[#00a884] hover:bg-[#008f6f] text-white text-[12.5px] font-semibold flex items-center gap-1.5 cursor-pointer shadow-sm"
-                  >
-                    <Reply className="w-3.5 h-3.5" />
-                    <span>Draft Reply</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => openForwardModalForEmail(selectedEmail)}
+                      className="px-5 py-2 rounded-full border border-[#747775]/50 hover:bg-[#F2F6FC] dark:hover:bg-[#202c33] text-[#444746] dark:text-[#e9edef] text-[13px] font-medium inline-flex items-center gap-2 cursor-pointer transition-colors"
+                    >
+                      <Forward className="w-4 h-4" />
+                      <span>Forward</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={handleForwardEmailToChat}
-                    className="px-3.5 py-2 rounded-xl bg-[#0055ff]/10 hover:bg-[#0055ff]/20 text-[#0055ff] dark:text-sky-400 text-[12.5px] font-semibold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span>Forward to Chat</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={handleDraftAIReply}
+                      className="px-4 py-2 rounded-full bg-[#C2E7FF] hover:bg-[#b2dcf9] text-[#001D35] text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>AI Draft Reply</span>
+                    </button>
+                  </div>
 
-                  <button
-                    type="button"
-                    onClick={handleForwardToVault}
-                    className="px-3.5 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] hover:bg-slate-200 dark:hover:bg-[#2a3942] text-[#111b21] dark:text-white text-[12.5px] font-semibold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <BookmarkPlus className="w-3.5 h-3.5 text-[#0055ff]" />
-                    <span>Save Note</span>
-                  </button>
+                  {/* Compact Forward to Nexo Chat Selector */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={targetChatId}
+                      onChange={(e) => setTargetChatId(e.target.value)}
+                      className="px-3 py-1.5 rounded-full bg-[#F6F8FC] dark:bg-[#202c33] text-[12px] font-medium text-[#1F1F1F] dark:text-white border border-[#E0E0E0] dark:border-[#222e35] max-w-[175px]"
+                    >
+                      {chats.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          Target: {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={handleForwardEmailToChat}
+                      className="px-3.5 py-1.5 rounded-full bg-[#EAF1FB] hover:bg-[#D3E3FD] text-[#0B57D0] text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>Forward to Nexo Chat</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleForwardToVault}
+                      className="px-3 py-1.5 rounded-full bg-[#F6F8FC] dark:bg-[#202c33] hover:bg-[#E8EAED] text-[#444746] dark:text-white text-[12px] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <BookmarkPlus className="w-3.5 h-3.5 text-[#0B57D0]" />
+                      <span>Save Note</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* AI Summary Result */}
@@ -1057,6 +1312,10 @@ export default function WorkspaceHubView({
                     </div>
                   </form>
                 )}
+              </div>
+            ) : (
+              <div className="bg-white dark:bg-[#111b21] rounded-2xl p-12 border border-[#E0E0E0]/80 dark:border-white/10 text-center text-[13.5px] text-[#5F6368] dark:text-[#8696a0]">
+                Select an email from your Gmail thread list to read it here.
               </div>
             )}
           </div>
