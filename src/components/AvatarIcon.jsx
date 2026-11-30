@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { User, Users } from 'lucide-react';
 
 const SIZE_MAP = {
@@ -32,6 +32,11 @@ export default function AvatarIcon({
   online = false,
   iconClassName = ''
 }) {
+  const [imgFailed, setImgFailed] = useState(false);
+  useEffect(() => {
+    setImgFailed(false);
+  }, [avatar]);
+
   const sizeConfig = SIZE_MAP[size] || SIZE_MAP.md;
 
   // Determine solid color deterministically from name or fallback
@@ -47,10 +52,11 @@ export default function AvatarIcon({
 
   return (
     <div className={`relative flex-shrink-0 inline-flex items-center justify-center select-none ${className}`}>
-      {avatar ? (
+      {avatar && !imgFailed ? (
         <img
           src={avatar}
           alt={name || (isGroup ? 'Group' : 'User')}
+          onError={() => setImgFailed(true)}
           className={`${sizeConfig.box} rounded-full object-cover shadow-xs border border-black/10 dark:border-white/10`}
         />
       ) : (

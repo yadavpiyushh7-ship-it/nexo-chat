@@ -23,6 +23,7 @@ import AppLockScreen from './components/AppLockScreen';
 import AvatarIcon from './components/AvatarIcon';
 import AvatarStudio from './components/AvatarStudio';
 import ErrorBoundary from './components/ErrorBoundary';
+import { AcceptCallIcon, EndCallIcon } from './components/CallIcons';
 import { Plus, CheckCircle2, X, Phone, PhoneOff, Video, Laptop, ShieldCheck, UserPlus, Loader2, Bell } from 'lucide-react';
 import {
   INITIAL_ARCHIVED,
@@ -309,12 +310,18 @@ export default function App() {
   const realtimeChannelRef = useRef(null);
   const nexoDbChannelRef = useRef(null);
   const globalCallChannelRef = useRef(null);
+  const callsChannelRef = useRef(null);
   const recentCallIdsRef = useRef(new Set());
   const incomingCallRef = useRef(incomingCall);
+  const activeCallRef = useRef(activeCall);
 
   useEffect(() => {
     incomingCallRef.current = incomingCall;
   }, [incomingCall]);
+
+  useEffect(() => {
+    activeCallRef.current = activeCall;
+  }, [activeCall]);
 
   useEffect(() => {
     userRef.current = user;
@@ -816,17 +823,30 @@ export default function App() {
     return () => mediaQuery.removeEventListener('change', handler);
   }, [bubbleAccent, chatWallpaper, themeMode]);
 
-  // Shared Incoming Call Handler (Dual-channel: "nexo-global-calls" broadcast + "__NEXO_CALL__:" Postgres INSERT)
+  // Shared Incoming Call & Signaling Handler (Dual-channel: "nexo-calls" / "nexo-global-calls" broadcast + "__NEXO_CALL__:" DB fallback)
   const handleIncomingCallSignal = useCallback((payload) => {
     if (!payload) return;
     const callId = payload.call_id || payload.callId;
-    const callerId = payload.caller_id || payload.caller?.id;
     const myId = userRef.current?.id;
     const myHandle = normalizeHandle(userRef.current?.username);
-    const calleeHandle = normalizeHandle(payload.callee_username || payload.recipientHandle);
-    const calleeId = payload.callee_id || payload.recipientId;
+    const sigType = payload.signalType;
 
-    if (!callId || callerId === myId) return;
+    // Route mid-call & handshake control signals ("call_accepted", "call_offer", "call-answer", "ice-candidate", "call-ended")
+    if (sigType && sigType !== 'call_invite') {
+      if (payload.senderId && myId && payload.senderId === myId) return;
+      if (sigType === 'call-ended' && incomingCallRef.current) {
+        const incId = incomingCallRef.current.call_id || incomingCallRef.current.callId;
+        if (incId && incId === callId) setIncomingCall(null);
+      }
+      window.dispatchEvent(new CustomEvent('nexo-call-signal', { detail: { kind: sigType, payload } }));
+      return;
+    }
+
+    const callerId = payload.caller_id || payload.caller?.id || payload.from?.id;
+    const calleeHandle = normalizeHandle(payload.callee_username || payload.recipientHandle || payload.to?.handle || payload.to?.username);
+    const calleeId = payload.callee_id || payload.recipientId || payload.to?.id;
+
+    if (!callId || (callerId && myId && callerId === myId)) return;
     const matchesMe =
       (calleeId && myId && calleeId === myId) ||
       (calleeHandle && myHandle && calleeHandle === myHandle);
@@ -836,15 +856,19 @@ export default function App() {
     recentCallIdsRef.current.add(callId);
     setTimeout(() => recentCallIdsRef.current.delete(callId), 45000);
 
+    const normalizedType =
+      (payload.callType || payload.call_type || payload.type) === 'video' ? 'video' : 'voice';
+
     setIncomingCall({
       ...payload,
       call_id: callId,
       callId,
-      type: payload.call_type || payload.type || 'voice',
-      call_type: payload.call_type || payload.type || 'voice',
-      offer: payload.offer_sdp || payload.offer,
-      offer_sdp: payload.offer_sdp || payload.offer,
-      caller: payload.caller || {
+      type: normalizedType,
+      call_type: normalizedType,
+      callType: normalizedType,
+      offer: payload.offer_sdp || payload.offer || null,
+      offer_sdp: payload.offer_sdp || payload.offer || null,
+      caller: payload.caller || payload.from || {
         id: callerId,
         name: payload.caller_name || 'Nexo Peer',
         username: payload.caller_username || '@peer',
@@ -1618,6 +1642,7 @@ export default function App() {
     const channel = supabase.channel('realtime-messages');
     const nexoDbChannel = supabase.channel('nexo-db');
     const globalCallsChannel = supabase.channel('nexo-global-calls');
+    const callsChannel = supabase.channel('nexo-calls');
 
     channel
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
@@ -1666,23 +1691,39 @@ export default function App() {
       })
       .subscribe();
 
-    globalCallsChannel
-      .on('broadcast', { event: 'incoming_call' }, ({ payload }) => {
-        handleIncomingCallSignal(payload);
-      })
-      .on('broadcast', { event: 'call-answer' }, ({ payload }) => {
-        window.dispatchEvent(new CustomEvent('nexo-call-signal', { detail: { kind: 'call-answer', payload } }));
-      })
-      .on('broadcast', { event: 'ice-candidate' }, ({ payload }) => {
-        window.dispatchEvent(new CustomEvent('nexo-call-signal', { detail: { kind: 'ice-candidate', payload } }));
-      })
-      .on('broadcast', { event: 'call-ended' }, ({ payload }) => {
-        if (incomingCallRef.current && (incomingCallRef.current.call_id === payload?.call_id || incomingCallRef.current.callId === payload?.callId)) {
-          setIncomingCall(null);
-        }
-        window.dispatchEvent(new CustomEvent('nexo-call-signal', { detail: { kind: 'call-ended', payload } }));
-      })
-      .subscribe();
+    const wireCallChannelListeners = (chan) =>
+      chan
+        .on('broadcast', { event: 'call_invite' }, ({ payload }) => {
+          handleIncomingCallSignal({ ...payload, signalType: 'call_invite' });
+        })
+        .on('broadcast', { event: 'incoming_call' }, ({ payload }) => {
+          handleIncomingCallSignal({ ...payload, signalType: 'call_invite' });
+        })
+        .on('broadcast', { event: 'call_accepted' }, ({ payload }) => {
+          window.dispatchEvent(new CustomEvent('nexo-call-signal', { detail: { kind: 'call_accepted', payload } }));
+        })
+        .on('broadcast', { event: 'call_offer' }, ({ payload }) => {
+          window.dispatchEvent(new CustomEvent('nexo-call-signal', { detail: { kind: 'call_offer', payload } }));
+        })
+        .on('broadcast', { event: 'call-offer' }, ({ payload }) => {
+          window.dispatchEvent(new CustomEvent('nexo-call-signal', { detail: { kind: 'call_offer', payload } }));
+        })
+        .on('broadcast', { event: 'call-answer' }, ({ payload }) => {
+          window.dispatchEvent(new CustomEvent('nexo-call-signal', { detail: { kind: 'call-answer', payload } }));
+        })
+        .on('broadcast', { event: 'ice-candidate' }, ({ payload }) => {
+          window.dispatchEvent(new CustomEvent('nexo-call-signal', { detail: { kind: 'ice-candidate', payload } }));
+        })
+        .on('broadcast', { event: 'call-ended' }, ({ payload }) => {
+          if (incomingCallRef.current && (incomingCallRef.current.call_id === payload?.call_id || incomingCallRef.current.callId === payload?.callId)) {
+            setIncomingCall(null);
+          }
+          window.dispatchEvent(new CustomEvent('nexo-call-signal', { detail: { kind: 'call-ended', payload } }));
+        })
+        .subscribe();
+
+    wireCallChannelListeners(globalCallsChannel);
+    wireCallChannelListeners(callsChannel);
 
     nexoDbChannel
       .on('broadcast', { event: 'new-message' }, ({ payload }) => {
@@ -1773,13 +1814,16 @@ export default function App() {
     realtimeChannelRef.current = channel;
     nexoDbChannelRef.current = nexoDbChannel;
     globalCallChannelRef.current = globalCallsChannel;
+    callsChannelRef.current = callsChannel;
     return () => {
       supabase.removeChannel(channel);
       supabase.removeChannel(nexoDbChannel);
       supabase.removeChannel(globalCallsChannel);
+      supabase.removeChannel(callsChannel);
       realtimeChannelRef.current = null;
       nexoDbChannelRef.current = null;
       globalCallChannelRef.current = null;
+      callsChannelRef.current = null;
     };
   }, [handleIncomingCallSignal, handleIncomingMessageRecord]);
 
@@ -1850,16 +1894,54 @@ export default function App() {
     showToast('Request declined.');
   };
 
+  const sendDualCallSignal = useCallback((eventName, payload, opts = {}) => {
+    const wrappedPayload = { ...payload, signalType: payload?.signalType || eventName };
+    try {
+      callsChannelRef.current?.send({
+        type: 'broadcast',
+        event: eventName,
+        payload: wrappedPayload,
+      });
+    } catch {}
+    try {
+      globalCallChannelRef.current?.send({
+        type: 'broadcast',
+        event: eventName,
+        payload: wrappedPayload,
+      });
+    } catch {}
+
+    const targetUuid = opts.targetUuid || wrappedPayload?.callee_id || wrappedPayload?.recipientId;
+    const myId = userRef.current?.id;
+    if (opts.persistToDb && isValidUUID(myId) && isValidUUID(targetUuid)) {
+      const dbCallRow = `__NEXO_CALL__:${JSON.stringify(wrappedPayload)}`;
+      supabase
+        .from('messages')
+        .insert({
+          id: `call_${eventName}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          sender_id: myId,
+          receiver_id: targetUuid,
+          content: dbCallRow,
+          status: 'sent',
+        })
+        .then(() => {})
+        .catch(() => {});
+    }
+  }, []);
+
   // Call actions
   const handleAcceptIncomingCall = () => {
     if (!incomingCall) return;
+    const callTypeNormalized =
+      (incomingCall.callType || incomingCall.call_type || incomingCall.type) === 'video' ? 'video' : 'voice';
     setActiveCall({
       id: incomingCall.call_id || incomingCall.callId,
       call_id: incomingCall.call_id || incomingCall.callId,
       caller: incomingCall.caller,
       recipient: user,
-      type: incomingCall.call_type || incomingCall.type || 'voice',
-      call_type: incomingCall.call_type || incomingCall.type || 'voice',
+      type: callTypeNormalized,
+      call_type: callTypeNormalized,
+      callType: callTypeNormalized,
       isIncoming: true,
       offer: incomingCall.offer_sdp || incomingCall.offer,
       offer_sdp: incomingCall.offer_sdp || incomingCall.offer,
@@ -3489,48 +3571,60 @@ export default function App() {
       />
 
       {incomingCall && (
-        <div className="fixed inset-0 z-50 flex flex-col items-center justify-center p-6 bg-[#0b141a]/95 backdrop-blur-md animate-fadeIn">
-          <div className="w-full max-w-sm bg-[#111b21] rounded-3xl p-8 shadow-2xl border border-[#222e35] flex flex-col items-center text-center">
+        <div className="fixed inset-0 z-[9999] flex flex-col items-center justify-center p-6 bg-[#111315]/95 backdrop-blur-md animate-fadeIn">
+          <div className="w-full max-w-sm bg-[#1E2228] rounded-3xl p-8 shadow-2xl border border-white/10 flex flex-col items-center text-center">
             <div className="relative mb-5">
               <AvatarIcon
                 size="2xl"
                 name={incomingCall.caller?.name || incomingCall.caller_name || 'Peer'}
                 avatar={incomingCall.caller?.avatar || incomingCall.caller_avatar || null}
               />
-              <span className="absolute -bottom-1 -right-1 w-5 h-5 bg-[#00a884] rounded-full ring-2 ring-[#111b21] animate-ping" />
+              <span className="absolute -bottom-1 -right-1 w-5 h-5 bg-[#28A745] rounded-full ring-2 ring-[#1E2228] animate-ping" />
             </div>
-            <h3 className="text-[22px] font-bold text-[#e9edef]">
+            <h3 className="text-[22px] font-bold text-white">
               {incomingCall.caller?.name || incomingCall.caller_name || 'Nexo Peer'}
             </h3>
-            <p className="text-[13.5px] text-[#00a884] font-semibold mt-0.5">
+            <p className="text-[13.5px] text-[#28A745] font-semibold mt-0.5">
               {incomingCall.caller?.username || incomingCall.caller_username || '@peer'}
             </p>
-            <p className="text-[14px] text-[#8696a0] mt-2 font-medium">
-              {(incomingCall.call_type || incomingCall.type) === 'video' ? 'Incoming Video Call' : 'Incoming Voice Call'}
+            <p className="text-[14px] text-slate-300 mt-2 font-medium">
+              {(incomingCall.callType || incomingCall.call_type || incomingCall.type) === 'video' ? 'Incoming Video Call' : 'Incoming Voice Call'}
             </p>
-            <div className="flex items-center gap-7 mt-8">
-              <button
-                onClick={() => {
-                  const cid = incomingCall.call_id || incomingCall.callId;
-                  globalCallChannelRef.current?.send({
-                    type: 'broadcast',
-                    event: 'call-ended',
-                    payload: { callId: cid, call_id: cid, senderId: user?.id },
-                  });
-                  setIncomingCall(null);
-                }}
-                className="w-15 h-15 rounded-full bg-rose-600 hover:bg-rose-700 text-white flex items-center justify-center shadow-lg cursor-pointer active:scale-95 transition-transform"
-                title="Decline"
-              >
-                <PhoneOff className="w-6 h-6" />
-              </button>
-              <button
-                onClick={handleAcceptIncomingCall}
-                className="w-15 h-15 rounded-full bg-[#00a884] hover:bg-[#008f6f] text-white flex items-center justify-center shadow-lg cursor-pointer active:scale-95 transition-transform"
-                title="Accept"
-              >
-                {(incomingCall.call_type || incomingCall.type) === 'video' ? <Video className="w-6 h-6" /> : <Phone className="w-6 h-6" />}
-              </button>
+            <div className="flex items-center gap-10 mt-8">
+              <div className="flex flex-col items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cid = incomingCall.call_id || incomingCall.callId;
+                    const callerTargetId = incomingCall.caller?.id || incomingCall.caller_id || null;
+                    sendDualCallSignal(
+                      'call-ended',
+                      { signalType: 'call-ended', callId: cid, call_id: cid, senderId: user?.id },
+                      { persistToDb: true, targetUuid: callerTargetId }
+                    );
+                    setIncomingCall(null);
+                  }}
+                  className="w-16 h-16 rounded-full bg-[#E5252B] hover:bg-[#C81E24] text-white flex items-center justify-center shadow-lg shadow-red-600/30 cursor-pointer active:scale-95 transition-transform"
+                  title="Decline"
+                  aria-label="Decline"
+                >
+                  <EndCallIcon />
+                </button>
+                <span className="text-[12px] font-semibold text-slate-300">Decline</span>
+              </div>
+
+              <div className="flex flex-col items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleAcceptIncomingCall}
+                  className="w-16 h-16 rounded-full bg-[#28A745] hover:bg-[#218838] text-white flex items-center justify-center shadow-lg shadow-green-600/30 animate-pulse cursor-pointer active:scale-95 transition-transform"
+                  title="Accept"
+                  aria-label="Accept"
+                >
+                  <AcceptCallIcon />
+                </button>
+                <span className="text-[12px] font-semibold text-slate-300">Accept</span>
+              </div>
             </div>
           </div>
         </div>
@@ -3542,13 +3636,7 @@ export default function App() {
           currentUser={user}
           onEndCall={handleEndCallWithSummary}
           onSaveCallRecording={handleSaveCallRecording}
-          onSendCallSignal={(eventName, payload) => {
-            globalCallChannelRef.current?.send({
-              type: 'broadcast',
-              event: eventName,
-              payload,
-            });
-          }}
+          onSendCallSignal={sendDualCallSignal}
         />
       )}
 
