@@ -22,11 +22,18 @@ html.dark {
 }
 
 @layer base {
-  html, body, *, input, button, textarea, select {
-    font-family: 'SF Pro Display Digits', 'Segoe UI Variable Display', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif !important;
+  html, body, input, button, textarea, select {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+  }
+
+  #nexo-gmail-workspace,
+  #nexo-gmail-workspace *,
+  #nexo-gmail-compose,
+  #nexo-gmail-compose * {
+    font-family: 'Google Sans', 'Plus Jakarta Sans', 'Roboto', Arial, sans-serif;
   }
 
   html, body, #root {

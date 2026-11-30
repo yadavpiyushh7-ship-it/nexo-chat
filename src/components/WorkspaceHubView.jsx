@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Mail,
   Video,
@@ -46,7 +46,30 @@ import {
   resolveInlineCidImages,
   buildSandboxedEmailDocument,
 } from '../utils/gmailParser';
+import GmailComposeWindow from './GmailComposeWindow';
 import { supabase } from '../lib/supabase';
+
+const GMAIL_READ_STORAGE_KEY = 'nexo_gmail_read_ids';
+
+function readPersistedGmailReadSet() {
+  try {
+    const raw = localStorage.getItem(GMAIL_READ_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function savePersistedGmailReadId(emailId) {
+  if (!emailId) return readPersistedGmailReadSet();
+  const next = readPersistedGmailReadSet();
+  next.add(emailId);
+  try {
+    localStorage.setItem(GMAIL_READ_STORAGE_KEY, JSON.stringify(Array.from(next).slice(-400)));
+  } catch {}
+  return next;
+}
 
 const ACTIVE_MEET_STORAGE_KEY = 'nexo_active_meet_v1';
 
@@ -146,17 +169,22 @@ function GoogleGIcon() {
   );
 }
 
-function encodeMimeEmailBase64Url({ to, subject, body }) {
-  const mime = [
+function encodeMimeEmailBase64Url({ to, cc = '', bcc = '', subject, body, htmlBody = '' }) {
+  const isHtml = Boolean(htmlBody && String(htmlBody).trim());
+  const headers = [
     `To: ${to}`,
-    `Subject: =?UTF-8?B?${btoa(unescape(encodeURIComponent(subject)))}?=`,
+    ...(cc ? [`Cc: ${cc}`] : []),
+    ...(bcc ? [`Bcc: ${bcc}`] : []),
+    `Subject: =?UTF-8?B?${btoa(unescape(encodeURIComponent(subject || '')))}?=`,
     'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset="UTF-8"',
+    isHtml
+      ? 'Content-Type: text/html; charset="UTF-8"'
+      : 'Content-Type: text/plain; charset="UTF-8"',
     '',
-    body || '',
+    isHtml ? htmlBody : (body || ''),
   ].join('\r\n');
 
-  const base64 = btoa(unescape(encodeURIComponent(mime)));
+  const base64 = btoa(unescape(encodeURIComponent(headers)));
   return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
@@ -208,17 +236,39 @@ export default function WorkspaceHubView({
     signOut: signOutGoogle,
   } = useGoogleAuth();
   const [syncingInbox, setSyncingInbox] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuRef = useRef(null);
+
+  useEffect(() => {
+    const onOutside = (e) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, []);
 
   // Google Slides Export State
   const [exportingSlides, setExportingSlides] = useState(false);
   const [exportedSlidesUrl, setExportedSlidesUrl] = useState('');
 
-  // Gmail State (Material 3 Folders, Pagination, HTML Reader)
-  const [emails, setEmails] = useState(SAMPLE_PLACEMENT_EMAILS);
+  // Gmail State (Material 3 Folders, Pagination, HTML Reader & Persistent Read IDs)
+  const [emails, setEmails] = useState(() => {
+    const readSet = readPersistedGmailReadSet();
+    return SAMPLE_PLACEMENT_EMAILS.map((em) => ({
+      ...em,
+      unread: Boolean(em.unread) && !readSet.has(em.id),
+    }));
+  });
   const [emailSearch, setEmailSearch] = useState('');
   const [activeGmailFolder, setActiveGmailFolder] = useState('INBOX'); // 'INBOX' | 'STARRED' | 'SNOOZED' | 'SENT' | 'DRAFT'
   const [gmailPage, setGmailPage] = useState(0);
-  const [selectedEmail, setSelectedEmail] = useState(SAMPLE_PLACEMENT_EMAILS[0]);
+  const [selectedEmail, setSelectedEmail] = useState(() => {
+    const readSet = readPersistedGmailReadSet();
+    const first = SAMPLE_PLACEMENT_EMAILS[0];
+    return { ...first, unread: Boolean(first.unread) && !readSet.has(first.id) };
+  });
   const [iframeHeight, setIframeHeight] = useState(320);
   const [emailSummary, setEmailSummary] = useState('');
   const [summarizingEmail, setSummarizingEmail] = useState(false);
@@ -458,14 +508,39 @@ export default function WorkspaceHubView({
       );
 
       const clean = detailed.filter(Boolean);
-      setEmails(clean);
+      const persistedReadSet = readPersistedGmailReadSet();
+      const hydrated = clean.map((em) => ({
+        ...em,
+        unread: Boolean(em.unread) && !persistedReadSet.has(em.id),
+      }));
+      setEmails(hydrated);
       setGmailPage(0);
-      setSelectedEmail(clean[0] || null);
+      setSelectedEmail(hydrated[0] || null);
     } catch (err) {
       console.warn('Gmail inbox sync error:', err);
       onShowToast?.(err?.message || 'Unable to sync Gmail inbox');
     } finally {
       setSyncingInbox(false);
+    }
+  };
+
+  const markEmailAsRead = (em) => {
+    if (!em?.id) return;
+    savePersistedGmailReadId(em.id);
+    setEmails((prev) =>
+      prev.map((x) => (x.id === em.id ? { ...x, unread: false } : x))
+    );
+    setSelectedEmail((prev) => (prev?.id === em.id ? { ...prev, unread: false } : prev));
+
+    if (googleToken && !String(em.id).startsWith('em_')) {
+      fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(em.id)}/modify`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${googleToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ removeLabelIds: ['UNREAD'] }),
+      }).catch(() => {});
     }
   };
 
@@ -501,8 +576,8 @@ export default function WorkspaceHubView({
     }
   };
 
-  const sendViaGmailApi = async ({ to, subject, body }) => {
-    const raw = encodeMimeEmailBase64Url({ to, subject, body });
+  const sendViaGmailApi = async ({ to, cc = '', bcc = '', subject, body = '', htmlBody = '' }) => {
+    const raw = encodeMimeEmailBase64Url({ to, cc, bcc, subject, body, htmlBody });
     const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
       method: 'POST',
       headers: {
@@ -550,12 +625,11 @@ export default function WorkspaceHubView({
     }
   };
 
-  const handleSendComposeEmail = async (e) => {
-    e.preventDefault();
-    if (!composeTo.trim() || !composeSubject.trim()) return;
+  const handleSendComposeEmail = async ({ to, cc, bcc, subject, htmlBody, plainBody }) => {
+    if (!to?.trim() || !subject?.trim()) return;
 
     if (!googleToken) {
-      setComposeError('Sign in via "Continue with Google" first to send directly from Gmail API, or use Default Mail App below.');
+      setComposeError('Sign in with Google first to send directly via Gmail API.');
       return;
     }
 
@@ -563,19 +637,25 @@ export default function WorkspaceHubView({
     setSendingCompose(true);
     try {
       const result = await sendViaGmailApi({
-        to: composeTo.trim(),
-        subject: composeSubject.trim(),
-        body: composeBody.trim(),
+        to: to.trim(),
+        cc: cc || '',
+        bcc: bcc || '',
+        subject: subject.trim(),
+        body: plainBody || '',
+        htmlBody: htmlBody || '',
       });
 
       const deliveredMail = {
         id: result?.id || `em_sent_${Date.now()}`,
-        from: `${googleUser?.email || 'You'} -> ${composeTo.trim()}`,
-        subject: composeSubject.trim(),
+        from: `${googleUser?.email || 'You'} -> ${to.trim()}`,
+        subject: subject.trim(),
         date: 'Just now',
-        tag: 'Sent via Gmail',
+        tag: 'Sent',
+        labelIds: ['SENT'],
         unread: false,
-        body: composeBody.trim(),
+        snippet: (plainBody || '').slice(0, 110),
+        body: plainBody || '',
+        htmlBody: htmlBody || '',
       };
       setEmails((prev) => [deliveredMail, ...prev]);
       setSelectedEmail(deliveredMail);
@@ -583,7 +663,7 @@ export default function WorkspaceHubView({
       setComposeTo('');
       setComposeSubject('');
       setComposeBody('');
-      onShowToast?.(`Email delivered via Gmail API to ${composeTo.trim()}!`);
+      onShowToast?.(`Email delivered via Gmail API to ${to.trim()}!`);
     } catch (err) {
       setComposeError(err?.message || 'Gmail API send failed.');
     } finally {
@@ -825,8 +905,8 @@ export default function WorkspaceHubView({
 
   return (
     <div
+      id={activeTab === 'gmail' ? 'nexo-gmail-workspace' : undefined}
       className="flex-1 h-full flex flex-col bg-[#F6F8FC] dark:bg-[#0b141a] overflow-hidden"
-      style={{ fontFamily: "'Google Sans', 'Roboto', Arial, sans-serif" }}
     >
       {/* Top Bar: Material 3 Gmail Header when activeTab === 'gmail', or Workspace Meet Header */}
       <div className="min-h-[64px] px-4 sm:px-5 py-2 bg-[#F6F8FC] dark:bg-[#111b21] border-b border-[#E0E0E0]/80 dark:border-[#222e35] flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
@@ -835,7 +915,7 @@ export default function WorkspaceHubView({
           {activeTab === 'gmail' ? (
             <div className="flex items-center gap-2.5 pr-1">
               <GmailEmblemIcon />
-              <span className="text-[21px] font-medium tracking-tight text-[#444746] dark:text-white">
+              <span className="text-[22px] font-normal tracking-tight text-[#444746] dark:text-white">
                 Gmail
               </span>
             </div>
@@ -940,41 +1020,89 @@ export default function WorkspaceHubView({
           )}
 
           {isSignedIn ? (
-            <div className="h-[38px] pl-1.5 pr-2 rounded-full bg-white dark:bg-[#202c33] border border-[#E0E0E0] dark:border-white/10 shadow-xs flex items-center gap-2 max-w-full">
-              {googleUser.picture ? (
-                <img
-                  src={googleUser.picture}
-                  alt={googleUser.name || 'Google Profile'}
-                  className="w-6.5 h-6.5 rounded-full object-cover flex-shrink-0"
-                />
-              ) : (
-                <div className="w-6.5 h-6.5 rounded-full bg-[#0B57D0] text-white text-[11px] font-bold flex items-center justify-center flex-shrink-0">
-                  {(googleUser.email || 'G').charAt(0).toUpperCase()}
-                </div>
-              )}
-
-              <span className="text-[12px] font-medium text-[#1F1F1F] dark:text-white truncate max-w-[140px]">
-                {googleUser.email}
-              </span>
-
+            <div className="relative flex items-center gap-1.5" ref={accountMenuRef}>
               <button
                 type="button"
                 onClick={() => fetchLiveGmailInbox(googleToken, activeGmailFolder, emailSearch)}
                 disabled={syncingInbox}
-                className="p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#444746] dark:text-[#aebac1] cursor-pointer"
+                className="p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#444746] dark:text-[#aebac1] cursor-pointer"
                 title="Refresh Gmail"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncingInbox ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`w-4 h-4 ${syncingInbox ? 'animate-spin' : ''}`} />
               </button>
 
               <button
                 type="button"
-                onClick={handleGoogleSignOut}
-                className="p-1 rounded-full hover:bg-rose-50 dark:hover:bg-rose-500/15 text-[#444746] hover:text-rose-600 dark:text-[#aebac1] cursor-pointer"
-                title="Sign out from Google"
+                onClick={() => setAccountMenuOpen((v) => !v)}
+                className="rounded-full focus:outline-none cursor-pointer"
+                title={googleUser.email || 'Google Account'}
               >
-                <LogOut className="w-3.5 h-3.5" />
+                {googleUser.picture ? (
+                  <img
+                    src={googleUser.picture}
+                    alt={googleUser.name || 'Google Profile'}
+                    className="w-8 h-8 rounded-full object-cover border border-[#DADCE0] hover:ring-2 hover:ring-[#0B57D0]/30 transition-all"
+                  />
+                ) : (
+                  <div className="w-8 h-8 rounded-full bg-[#0B57D0] text-white text-[13px] font-bold flex items-center justify-center border border-[#DADCE0] hover:ring-2 hover:ring-[#0B57D0]/30">
+                    {(googleUser.email || 'G').charAt(0).toUpperCase()}
+                  </div>
+                )}
               </button>
+
+              {accountMenuOpen && (
+                <div className="absolute right-0 top-11 z-50 w-72 rounded-2xl bg-white dark:bg-[#202c33] shadow-2xl border border-[#DADCE0] dark:border-white/15 p-4 space-y-3 animate-fadeIn">
+                  <div className="flex items-center gap-3">
+                    {googleUser.picture ? (
+                      <img
+                        src={googleUser.picture}
+                        alt={googleUser.name || 'Google Profile'}
+                        className="w-11 h-11 rounded-full object-cover border border-[#DADCE0] flex-shrink-0"
+                      />
+                    ) : (
+                      <div className="w-11 h-11 rounded-full bg-[#0B57D0] text-white text-[16px] font-bold flex items-center justify-center flex-shrink-0">
+                        {(googleUser.email || 'G').charAt(0).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-[14px] font-semibold text-[#1F1F1F] dark:text-white truncate">
+                        {googleUser.name || 'Google User'}
+                      </p>
+                      <p className="text-[12px] text-[#5F6368] dark:text-[#8696a0] truncate">
+                        {googleUser.email}
+                      </p>
+                      <span className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                        <span>Live Synced</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="border-t border-[#ECEFF1] dark:border-white/10 pt-2.5 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        fetchLiveGmailInbox(googleToken, activeGmailFolder, emailSearch);
+                      }}
+                      className="px-3 py-1.5 rounded-full bg-[#EAF1FB] hover:bg-[#D3E3FD] text-[#0B57D0] text-[12px] font-medium cursor-pointer"
+                    >
+                      Refresh Inbox
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        handleGoogleSignOut();
+                      }}
+                      className="px-3.5 py-1.5 rounded-full border border-[#DADCE0] dark:border-white/15 hover:bg-rose-50 dark:hover:bg-rose-500/15 text-[#444746] hover:text-rose-600 dark:text-[#e9edef] text-[12px] font-medium flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Sign out</span>
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <button
@@ -1063,11 +1191,11 @@ export default function WorkspaceHubView({
                     <div
                       key={em.id}
                       onClick={() => {
-                        setSelectedEmail(em);
+                        setSelectedEmail({ ...em, unread: false });
                         setEmailSummary('');
                         setReplyOpen(false);
                         setReplyError('');
-                        setEmails((prev) => prev.map((x) => (x.id === em.id ? { ...x, unread: false } : x)));
+                        markEmailAsRead(em);
                       }}
                       className={`px-3.5 py-2.5 cursor-pointer transition-colors flex items-start gap-2.5 ${
                         isSelected
@@ -1093,14 +1221,14 @@ export default function WorkspaceHubView({
 
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2">
-                          <span className={`text-[13px] truncate ${em.unread ? 'font-bold text-[#1F1F1F] dark:text-white' : 'font-medium text-[#444746] dark:text-[#e9edef]'}`}>
+                          <span className={`text-[13px] truncate ${em.unread ? 'font-bold text-[#1F1F1F] dark:text-white' : 'font-normal text-[#444746] dark:text-[#aebac1]'}`}>
                             {senderShort}
                           </span>
-                          <span className={`font-numeric text-[11px] flex-shrink-0 ${em.unread ? 'font-bold text-[#1F1F1F] dark:text-white' : 'text-[#5F6368] dark:text-[#8696a0]'}`}>
+                          <span className={`font-numeric text-[11px] flex-shrink-0 ${em.unread ? 'font-bold text-[#1F1F1F] dark:text-white' : 'font-normal text-[#5F6368] dark:text-[#8696a0]'}`}>
                             {em.date}
                           </span>
                         </div>
-                        <p className={`text-[12.5px] truncate ${em.unread ? 'font-bold text-[#1F1F1F] dark:text-white' : 'font-normal text-[#1F1F1F] dark:text-[#e9edef]'}`}>
+                        <p className={`text-[12.5px] truncate ${em.unread ? 'font-bold text-[#1F1F1F] dark:text-white' : 'font-normal text-[#444746] dark:text-[#e9edef]'}`}>
                           {em.subject}
                         </p>
                         <p className="text-[11.5px] text-[#5F6368] dark:text-[#8696a0] truncate mt-0.5">
@@ -1636,115 +1764,22 @@ export default function WorkspaceHubView({
         </div>
       )}
 
-      {/* Compose New Gmail Modal (Real RFC 2822 Gmail API Send + Sign-in / mailto fallback) */}
-      {composeOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-fadeIn">
-          <form
-            onSubmit={handleSendComposeEmail}
-            className="w-full max-w-lg bg-white dark:bg-[#111b21] rounded-2xl shadow-2xl border border-slate-200 dark:border-white/10 overflow-hidden"
-          >
-            <div className="px-5 py-3.5 bg-[#f0f2f5] dark:bg-[#202c33] flex items-center justify-between border-b border-black/5 dark:border-white/10">
-              <span className="text-[15px] font-bold text-[#111b21] dark:text-white flex items-center gap-2">
-                <Mail className="w-4 h-4 text-[#0055ff]" />
-                <span>Compose Email {isSignedIn ? `(${googleUser.email})` : ''}</span>
-              </span>
-              <button type="button" onClick={() => setComposeOpen(false)} className="p-1 text-[#8696a0] cursor-pointer">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-5 space-y-3">
-              {!isSignedIn && (
-                <div className="p-3.5 rounded-xl bg-[#0055ff]/10 border border-[#0055ff]/25 space-y-2.5">
-                  <div className="flex items-start gap-2 text-[12.5px] text-[#111b21] dark:text-[#e9edef]">
-                    <AlertCircle className="w-4 h-4 text-[#0055ff] mt-0.5 flex-shrink-0" />
-                    <span>
-                      Sign in with Google first so Nexo can dispatch real emails via Gmail API, or use your default mail app.
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleContinueWithGoogle}
-                      disabled={authLoading}
-                      className="h-[36px] px-3.5 rounded-full bg-white dark:bg-[#202c33] border border-slate-300 dark:border-white/15 shadow-xs flex items-center gap-2 text-[12.5px] font-medium text-[#111b21] dark:text-white cursor-pointer"
-                    >
-                      {authLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <GoogleGIcon />}
-                      <span>Continue with Google</span>
-                    </button>
-                    <a
-                      href={buildMailtoHref(composeTo, composeSubject, composeBody)}
-                      className="h-[36px] px-3.5 rounded-full bg-[#0055ff] text-white text-[12.5px] font-semibold inline-flex items-center gap-1.5"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>Send via Default Mail App</span>
-                    </a>
-                  </div>
-                </div>
-              )}
-
-              {composeError && (
-                <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-[12px] text-rose-600 dark:text-rose-400 font-medium">
-                  {composeError}
-                </div>
-              )}
-
-              <input
-                type="email"
-                required
-                value={composeTo}
-                onChange={(e) => setComposeTo(e.target.value)}
-                placeholder="To (e.g. tpo@jecrc.edu)"
-                className="w-full px-3.5 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[13.5px] text-[#111b21] dark:text-white focus:outline-none focus:ring-1 focus:ring-[#0055ff]"
-              />
-              <input
-                type="text"
-                required
-                value={composeSubject}
-                onChange={(e) => setComposeSubject(e.target.value)}
-                placeholder="Subject"
-                className="w-full px-3.5 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[13.5px] text-[#111b21] dark:text-white focus:outline-none focus:ring-1 focus:ring-[#0055ff]"
-              />
-              <textarea
-                rows={5}
-                value={composeBody}
-                onChange={(e) => setComposeBody(e.target.value)}
-                placeholder="Write your email..."
-                className="w-full p-3.5 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[13.5px] text-[#111b21] dark:text-white focus:outline-none focus:ring-1 focus:ring-[#0055ff]"
-              />
-
-              <div className="flex items-center justify-between gap-2 pt-2">
-                <a
-                  href={buildMailtoHref(composeTo, composeSubject, composeBody)}
-                  className="text-[12px] font-semibold text-[#0055ff] dark:text-sky-400 hover:underline inline-flex items-center gap-1"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Open in Mail App</span>
-                </a>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setComposeOpen(false)}
-                    className="px-4 py-2 rounded-xl text-[13px] text-[#8696a0] cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={!isSignedIn || sendingCompose}
-                    title={isSignedIn ? 'Deliver via Gmail API' : 'Sign in with Google first'}
-                    className="px-4 py-2 rounded-xl bg-[#0055ff] hover:bg-[#0044cc] disabled:opacity-45 text-white text-[13px] font-bold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    {sendingCompose ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                    <span>{sendingCompose ? 'Sending...' : 'Send Email'}</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </form>
-        </div>
-      )}
+      {/* Authentic Docked Google Gmail "New Message" Compose Window */}
+      <GmailComposeWindow
+        isOpen={composeOpen}
+        isSignedIn={isSignedIn}
+        googleUser={googleUser}
+        authLoading={authLoading}
+        onSignIn={handleContinueWithGoogle}
+        initialTo={composeTo}
+        initialSubject={composeSubject}
+        initialText={composeBody}
+        sending={sendingCompose}
+        error={composeError}
+        onClose={() => setComposeOpen(false)}
+        onSend={handleSendComposeEmail}
+        onScheduleToast={(msg) => onShowToast?.(msg)}
+      />
     </div>
   );
 }
