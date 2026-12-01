@@ -1,6 +1,7 @@
 // Nexo Scam Shield: real-time phishing, OTP theft, fake fee, & malicious link detection
 
 const TRUSTED_SYSTEM_CHAT_IDS = new Set([
+  'bot_nexo_ai',
   'self_vault',
   'chat_placement_cell',
   'chat_dsa_group',

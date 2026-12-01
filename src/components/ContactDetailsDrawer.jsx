@@ -136,7 +136,7 @@ export default function ContactDetailsDrawer({
     const map = new Map();
 
     allChats.forEach((c) => {
-      if (c.isSelfChat || c.isGroup || c.isCommunity || c.id === 'chat_placement_bot') return;
+      if (c.isSelfChat || c.isGroup || c.isCommunity || c.id === 'chat_placement_bot' || c.id === 'bot_nexo_ai') return;
       const pid = c.recipientId || c.id;
       const h = normalizeHandle(c.handle);
       if (existingIds.has(pid) || (h && existingHandles.has(h))) return;

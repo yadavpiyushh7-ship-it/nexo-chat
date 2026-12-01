@@ -23,11 +23,43 @@ export default async function handler(req, res) {
   }
 
   const apiKey = process.env.GEMINI_API_KEY;
-  const { mode, text, tone, language, messages, userStatus, videoTitle, videoUrl } = req.body || {};
+  const dialogflowWebhook = process.env.DIALOGFLOW_WEBHOOK_URL;
+  const { mode, text, tone, language, messages, userStatus, videoTitle, videoUrl, detectedIntent } = req.body || {};
+
+  if (mode === 'dialogflow_chat' && dialogflowWebhook) {
+    try {
+      const dfRes = await fetch(dialogflowWebhook, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text,
+          intent: detectedIntent?.intent || 'placement.general_help',
+          sessionId: 'nexo-placement-bot',
+        }),
+      });
+      if (dfRes.ok) {
+        const dfData = await dfRes.json();
+        const dfText = dfData?.fulfillmentText || dfData?.result || dfData?.reply;
+        if (dfText) {
+          return res.status(200).json({
+            success: true,
+            mode,
+            result: dfText,
+            engine: 'Dialogflow Cloud Webhook',
+            intent: detectedIntent || null,
+          });
+        }
+      }
+    } catch {}
+  }
 
   if (!apiKey) {
     let simulatedText = '';
-    if (mode === 'rewrite') {
+    if (mode === 'dialogflow_chat') {
+      simulatedText =
+        detectedIntent?.fulfillment ||
+        `Analyzed your Placement query (${detectedIntent?.displayName || 'Career Guidance'}). Check the Prep & Workspace tabs for live DSA sheets and OA reminders!`;
+    } else if (mode === 'rewrite') {
       if (language && language !== 'Original language' && tone === 'Natural') {
         simulatedText = `[${language}] ${text}`;
       } else {
@@ -51,6 +83,18 @@ export default async function handler(req, res) {
       simulatedText = `### Minutes of Meeting (MoM)\n\n**Attendees**: Piyush Yadav (@piyush_dev), Placement Coordinator, Study Group Peers\n\n**Key Decisions**\n1. Finalized weekly mock interview cadence (SDE System Design + DSA rounds).\n2. Standardized code sharing in C++/Python with complexity annotations.\n\n**Placement Action Items**\n- Verify eligibility and register for upcoming 2027 Batch OA links.\n- Update GitHub README benchmarks and resume PDF.\n\n**Deadlines**\n- Resume freeze & portal submission: **Friday, 6:00 PM**\n- Practice Online Assessment Window: **Saturday, 10:00 AM**`;
     } else if (mode === 'youtube_notes') {
       simulatedText = `### Timestamped Lecture Notes & Interview Questions\n**Lecture**: ${videoTitle || videoUrl || 'Core CS & DSA Lecture'}\n\n**Timestamped Study Notes**\n- **[00:00 - 06:30]** Core problem framing, intuition, and brute-force baseline analysis.\n- **[06:30 - 15:45]** Optimal data structure / algorithm derivation and dry run on edge cases.\n- **[15:45 - 24:00]** Time & Space Complexity proof and real-world system trade-offs.\n\n**Top Interview Questions to Practice**\n1. How does the optimal approach reduce time complexity compared to brute force?\n2. What happens under memory constraints or skewed/duplicate inputs?\n3. How would you adapt this design for concurrent or distributed workloads?`;
+    } else if (mode === 'dialogflow_chat') {
+      const history = Array.isArray(messages)
+        ? messages.slice(-6).map((m) => `${m.isSender ? 'Student' : 'Placement Bot'}: ${m.text}`).join('\n')
+        : '';
+      prompt = `You are Nexo Placement Bot, powered by Dialogflow NLU + Gemini 2.5 Flash fulfillment for B.Tech CSE students (2027 Batch).
+Detected Intent: ${detectedIntent?.intent || 'placement.general_help'} (${detectedIntent?.displayName || 'General Placement Query'})
+Recent Chat Context:
+${history}
+
+Student Message: "${text}"
+
+Give a helpful, concise, practical response with concrete DSA / Interview / OA steps. Use clean markdown bullets.`;
     } else if (mode === 'auto_reply') {
       simulatedText = `Hi! I have Exam / Study Focus Mode active right now (${userStatus || 'Deep Study Session 📚'}). I've noted your message and will respond as soon as my study block finishes!`;
     }
@@ -122,6 +166,18 @@ Video URL: ${videoUrl || text}
 Context / Notes: ${text || 'Core Computer Science / DSA / System Design / Placement Prep'}
 
 Provide detailed timestamped sections, key definitions/formulas, code/architecture takeaways, and 5 high-yield interview questions with concise model answers.`;
+    } else if (mode === 'dialogflow_chat') {
+      const history = Array.isArray(messages)
+        ? messages.slice(-6).map((m) => `${m.isSender ? 'Student' : 'Placement Bot'}: ${m.text}`).join('\n')
+        : '';
+      prompt = `You are Nexo Placement Bot, powered by Dialogflow NLU + Gemini 2.5 Flash fulfillment for B.Tech CSE students (2027 Batch).
+Detected Intent: ${detectedIntent?.intent || 'placement.general_help'} (${detectedIntent?.displayName || 'General Placement Query'})
+Recent Chat Context:
+${history}
+
+Student Message: "${text}"
+
+Give a helpful, concise, practical response with concrete DSA / Interview / OA steps. Use clean markdown bullets.`;
     } else if (mode === 'auto_reply') {
       const history = Array.isArray(messages)
         ? messages.slice(-5).map((m) => `${m.isSender ? 'Me' : 'Peer'}: ${m.text}`).join('\n')

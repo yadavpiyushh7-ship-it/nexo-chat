@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { User, Users } from 'lucide-react';
+import { User, Users, Sparkles } from 'lucide-react';
 
 const SIZE_MAP = {
   xs: { box: 'w-7 h-7', icon: 'w-4 h-4' },
@@ -25,6 +25,7 @@ const PALETTE = [
 export default function AvatarIcon({
   size = 'md',
   isGroup = false,
+  isNexoAi = false,
   name = '',
   avatar = null,
   className = '',
@@ -38,6 +39,7 @@ export default function AvatarIcon({
   }, [avatar]);
 
   const sizeConfig = SIZE_MAP[size] || SIZE_MAP.md;
+  const showAiBadge = Boolean(isNexoAi || name === 'Nexo AI');
 
   // Determine solid color deterministically from name or fallback
   let colorClass = PALETTE[0];
@@ -52,7 +54,14 @@ export default function AvatarIcon({
 
   return (
     <div className={`relative flex-shrink-0 inline-flex items-center justify-center select-none ${className}`}>
-      {avatar && !imgFailed ? (
+      {showAiBadge ? (
+        <div
+          className={`${sizeConfig.box} rounded-full bg-gradient-to-br from-[#2563EB] via-[#7C3AED] to-[#EC4899] flex items-center justify-center text-white shadow-sm ring-1 ring-white/25`}
+          title={name || 'Nexo AI'}
+        >
+          <Sparkles className={`${sizeConfig.icon} text-white ${iconClassName}`} />
+        </div>
+      ) : avatar && !imgFailed ? (
         <img
           src={avatar}
           alt={name || (isGroup ? 'Group' : 'User')}

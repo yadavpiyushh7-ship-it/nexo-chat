@@ -109,13 +109,49 @@ export function createSelfChat(user) {
 }
 
 /**
+ * Pinned personal Gemini AI mentor (@nexo_ai)
+ */
+export function createNexoAiChat() {
+  const seedIso = new Date().toISOString();
+  return {
+    id: 'bot_nexo_ai',
+    name: 'Nexo AI',
+    handle: '@nexo_ai',
+    subtitle: 'Personal Gemini AI • Online',
+    isBot: true,
+    isNexoAi: true,
+    pinned: true,
+    online: true,
+    typing: false,
+    unreadCount: 0,
+    folder: 'all',
+    status: 'accepted',
+    lastSeen: 'Personal Gemini AI • Online',
+    bio: 'Official Nexo personal technical mentor powered by Gemini 2.5 Flash & Google Search. Ask C++ DSA, Python, React, OS, CN, or SDE interview questions in English or Hinglish!',
+    messages: [
+      {
+        id: 'm_nexo_ai_welcome',
+        isSender: false,
+        senderName: 'Nexo AI (@nexo_ai)',
+        text: '👋 Hey! Main **Nexo AI** (`@nexo_ai`) hoon — powered by Gemini 2.5 Flash + Google Search.\n\nAsk me anything about **C++ DSA, Python, React/Full-Stack, OS, CN**, or **SDE interviews** in English or Hinglish — step-by-step explanations with code & Big-O complexity ready!',
+        time: new Date(seedIso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase(),
+        created_at: seedIso,
+        read: true,
+      },
+    ],
+  };
+}
+
+/**
  * Core Channels ONLY (Zero hardcoded dummy friends!)
+ * - Nexo AI (@nexo_ai)
  * - Study Vault (Message Yourself)
  * - Placement Cell – 2027 Batch
  * - DSA & Coding Prep Squad
  * - Placement Bot
  */
 export function createCampusWorkspaceChats(user) {
+  const nexoAiChat = createNexoAiChat();
   const selfChat = createSelfChat(user);
   const seedIso = new Date().toISOString();
 
@@ -237,10 +273,16 @@ export function createCampusWorkspaceChats(user) {
     ],
   };
 
-  return [selfChat, placementCell, dsaSquad, placementBot];
+  return [nexoAiChat, selfChat, placementCell, dsaSquad, placementBot];
 }
 
 export const DEFAULT_DIRECTORY_PEERS = [
+  {
+    id: 'bot_nexo_ai',
+    full_name: 'Nexo AI',
+    username: '@nexo_ai',
+    mood: 'Personal Gemini AI • Online',
+  },
   {
     id: 'chat_placement_bot',
     full_name: 'Placement Bot',

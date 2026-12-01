@@ -470,6 +470,7 @@ export default function Sidebar({
                   <AvatarIcon
                     size="md"
                     isGroup={chat.isGroup}
+                    isNexoAi={chat.id === 'bot_nexo_ai' || chat.isNexoAi}
                     name={locChat.name}
                     avatar={chat.isSelfChat ? (user?.avatar || user?.avatar_url || chat.avatar) : chat.avatar}
                     showOnline={chat.online && !isMutedByFocus}
@@ -509,15 +510,17 @@ export default function Sidebar({
                         </span>
                       )}
                       <p className={`truncate max-w-[215px] ${
-                        chat.isSelfChat
-                          ? 'text-[#667781] dark:text-[#8696a0] font-normal italic'
+                        chat.isSelfChat || chat.id === 'bot_nexo_ai'
+                          ? 'text-[#667781] dark:text-[#8696a0] font-normal'
                           : lastMsg?.deletedForEveryone
                           ? 'text-[#8696a0] italic'
                           : visibleUnread > 0
                           ? 'text-[#111b21] dark:text-white font-medium'
                           : 'text-[#667781] dark:text-[#8696a0]'
                       }`}>
-                        {chat.isSelfChat
+                        {chat.id === 'bot_nexo_ai'
+                          ? (chat.typing ? 'Nexo AI is typing...' : (locChat.subtitle || 'Personal Gemini AI • Online'))
+                          : chat.isSelfChat
                           ? locChat.subtitle
                           : lastMsg?.deletedForEveryone
                           ? t('deletedMessage')

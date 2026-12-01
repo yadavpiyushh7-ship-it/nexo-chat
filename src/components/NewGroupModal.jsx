@@ -77,7 +77,7 @@ export default function NewGroupModal({ isOpen, onClose, currentUser, chats = []
     const myNorm = normalizeHandle(currentUser?.username);
 
     chats.forEach((c) => {
-      if (c.isSelfChat || c.isGroup || c.isCommunity || c.id === 'chat_placement_bot') return;
+      if (c.isSelfChat || c.isGroup || c.isCommunity || c.id === 'chat_placement_bot' || c.id === 'bot_nexo_ai') return;
       const peerId = c.recipientId || c.id;
       const handleNorm = normalizeHandle(c.handle);
       if (peerId === currentUser?.id || (myNorm && handleNorm === myNorm)) return;

@@ -30,6 +30,7 @@ import {
   INITIAL_FOLDERS,
   DEFAULT_STUDENT_PROFILE,
   INITIAL_BOOKMARKS,
+  createNexoAiChat,
   createSelfChat,
   createCampusWorkspaceChats,
 } from './mockData';
@@ -219,7 +220,12 @@ export default function App() {
       const saved = localStorage.getItem('nexo_chats_v2');
       if (isInit && saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const hasNexoAi = parsed.some((c) => c.id === 'bot_nexo_ai');
+          return hasNexoAi
+            ? parsed.map((c) => (c.id === 'bot_nexo_ai' ? { ...c, pinned: true, online: true, typing: false } : c))
+            : [createNexoAiChat(), ...parsed];
+        }
       }
       localStorage.setItem('nexo_initialized', '1');
     } catch {}
@@ -1213,6 +1219,63 @@ export default function App() {
       return;
     }
 
+    if (maybeCtrlContent.startsWith('__NEXO_BOT_AI_CLEAR__:')) {
+      try {
+        const clr = JSON.parse(maybeCtrlContent.slice('__NEXO_BOT_AI_CLEAR__:'.length));
+        if (clr?.clearedAt) {
+          const prevCleared = Number(localStorage.getItem('nexo_bot_ai_cleared_at') || 0);
+          const nextMs = new Date(clr.clearedAt).getTime();
+          if (Number.isFinite(nextMs) && nextMs > prevCleared) {
+            localStorage.setItem('nexo_bot_ai_cleared_at', String(nextMs));
+          }
+        }
+      } catch {}
+      setChats((prev) =>
+        prev.map((c) =>
+          c.id === 'bot_nexo_ai'
+            ? { ...createNexoAiChat(), typing: false }
+            : c
+        )
+      );
+      return;
+    }
+
+    if (maybeCtrlContent.startsWith('__NEXO_BOT_AI__:')) {
+      try {
+        const botPayload = JSON.parse(maybeCtrlContent.slice('__NEXO_BOT_AI__:'.length));
+        const targetBotId = botPayload?.chat_id || 'bot_nexo_ai';
+        const msgId = botPayload?.id || record.id;
+        const msgIso = botPayload?.created_at || record.created_at || new Date().toISOString();
+        const clearedMs = Number(localStorage.getItem('nexo_bot_ai_cleared_at') || 0);
+        if (clearedMs && new Date(msgIso).getTime() <= clearedMs) {
+          return;
+        }
+        const syncedBotMsg = {
+          id: msgId,
+          isSender: Boolean(botPayload?.isSender),
+          senderName: botPayload?.senderName || (botPayload?.isSender ? (userRef.current?.name || 'You') : 'Nexo AI (@nexo_ai)'),
+          text: botPayload?.text || '',
+          content: botPayload?.text || '',
+          created_at: msgIso,
+          time: new Date(msgIso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase(),
+          read: true,
+        };
+        setChats((prev) => {
+          const existsChat = prev.some((c) => c.id === targetBotId);
+          const listWithBot = existsChat ? prev : [createNexoAiChat(), ...prev];
+          return listWithBot.map((c) => {
+            if (c.id !== targetBotId) return c;
+            if (c.messages.some((m) => m.id === msgId)) return c;
+            const merged = [...c.messages, syncedBotMsg].sort(
+              (a, b) => new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime()
+            );
+            return { ...c, messages: merged };
+          });
+        });
+      } catch {}
+      return;
+    }
+
     // Reassemble "__NEXO_CHUNK__:" multi-part files seamlessly
     let reassembledFileRecord = null;
     if (maybeCtrlContent.startsWith('__NEXO_CHUNK__:')) {
@@ -1868,12 +1931,14 @@ export default function App() {
           return c.unreadCount > 0 && c.status !== 'pending';
         }
         if (activeFolder === 'favourites') return Boolean(c.pinned || c.isFavourite) && c.status !== 'pending';
-        if (activeFolder === 'friends') return !c.isGroup && !c.isSelfChat && c.id !== 'chat_placement_bot' && c.status !== 'pending';
+        if (activeFolder === 'friends') return !c.isGroup && !c.isSelfChat && c.id !== 'chat_placement_bot' && c.id !== 'bot_nexo_ai' && c.status !== 'pending';
         if (activeFolder === 'requests') return c.status === 'pending';
         if (activeFolder === 'groups') return Boolean(c.isGroup) && c.status !== 'pending';
         return c.folder === activeFolder;
       })
       .sort((a, b) => {
+        if (a.id === 'bot_nexo_ai') return -1;
+        if (b.id === 'bot_nexo_ai') return 1;
         if (a.isSelfChat) return -1;
         if (b.isSelfChat) return 1;
         if (a.isPlacementAlert && !b.isPlacementAlert) return -1;
@@ -2083,6 +2148,49 @@ export default function App() {
     // Clearing chat messages NEVER removes saved items from bookmarkedVault!
     setChats(chats.map((c) => (c.id === id ? { ...c, messages: [] } : c)));
     showToast('Chat cleared. Your starred bookmarks remain safe in Resource Vault!');
+  };
+
+  const handleClearBotMemory = async (id = 'bot_nexo_ai') => {
+    const clearedIso = new Date().toISOString();
+    try {
+      localStorage.setItem('nexo_bot_ai_cleared_at', String(new Date(clearedIso).getTime()));
+    } catch {}
+    setChats((prev) =>
+      prev.map((c) => (c.id === id ? { ...createNexoAiChat(), typing: false } : c))
+    );
+    const uid = userRef.current?.id;
+    if (isValidUUID(uid)) {
+      const clearEnvelope = `__NEXO_BOT_AI_CLEAR__:${JSON.stringify({
+        chat_id: 'bot_nexo_ai',
+        clearedAt: clearedIso,
+      })}`;
+      supabase
+        .from('messages')
+        .delete()
+        .eq('sender_id', uid)
+        .like('content', '__NEXO_BOT_AI__:%')
+        .then(() => {})
+        .catch(() => {});
+      supabase
+        .from('messages')
+        .insert({
+          id: `bot_clr_${Date.now()}`,
+          sender_id: uid,
+          receiver_id: uid,
+          content: clearEnvelope,
+          status: 'sent',
+          created_at: clearedIso,
+        })
+        .then(() => {})
+        .catch(() => {});
+
+      nexoDbChannelRef.current?.send({
+        type: 'broadcast',
+        event: 'new-message',
+        payload: { id: `bot_clr_${Date.now()}`, sender_id: uid, receiver_id: uid, content: clearEnvelope, created_at: clearedIso },
+      });
+    }
+    showToast('Nexo AI memory cleared!');
   };
 
   const handleReadAll = () => {
@@ -2839,7 +2947,13 @@ export default function App() {
     const isSticker = !isString ? Boolean(payload.isSticker || stickerUrl) : false;
 
     const targetChat = chatsRef.current.find((c) => c.id === targetChatId);
-    const shouldEncrypt = Boolean(targetChat && !targetChat.isSelfChat && !targetChat.isPlacementAlert);
+    const shouldEncrypt = Boolean(
+      targetChat &&
+        !targetChat.isSelfChat &&
+        !targetChat.isPlacementAlert &&
+        targetChatId !== 'bot_nexo_ai' &&
+        targetChatId !== 'chat_placement_bot'
+    );
     const isUserGroup = Boolean(targetChat && targetChat.isGroup && !isCommunityChannel(targetChat));
 
     const nowIso = new Date().toISOString();
@@ -3139,6 +3253,103 @@ export default function App() {
       }
     }
 
+    if (targetChatId === 'bot_nexo_ai' && cleanText.trim()) {
+      const syncBotMsgToSupabase = (msgObj) => {
+        const uid = userRef.current?.id;
+        if (!isValidUUID(uid)) return;
+        const envelope = `__NEXO_BOT_AI__:${JSON.stringify({
+          chat_id: 'bot_nexo_ai',
+          id: msgObj.id,
+          isSender: Boolean(msgObj.isSender),
+          senderName: msgObj.senderName,
+          text: msgObj.text,
+          created_at: msgObj.created_at,
+        })}`;
+        supabase
+          .from('messages')
+          .insert({
+            id: msgObj.id,
+            sender_id: uid,
+            receiver_id: uid,
+            content: envelope,
+            status: 'sent',
+            created_at: msgObj.created_at,
+          })
+          .then(() => {})
+          .catch(() => {});
+
+        nexoDbChannelRef.current?.send({
+          type: 'broadcast',
+          event: 'new-message',
+          payload: {
+            id: msgObj.id,
+            sender_id: uid,
+            receiver_id: uid,
+            content: envelope,
+            created_at: msgObj.created_at,
+          },
+        });
+      };
+
+      syncBotMsgToSupabase(newMsg);
+
+      const history = (targetChat?.messages || [])
+        .filter((m) => m.id !== 'm_nexo_ai_welcome' && typeof m.text === 'string' && m.text.trim())
+        .slice(-10)
+        .map((m) => ({
+          role: m.isSender ? 'user' : 'model',
+          text: m.text,
+        }));
+
+      setChats((current) =>
+        current.map((c) => (c.id === 'bot_nexo_ai' ? { ...c, typing: true } : c))
+      );
+
+      (async () => {
+        let replyText = '';
+        try {
+          const res = await fetch('/api/my-bot', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ message: cleanText, history }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data?.error || `Server error (${res.status})`);
+          }
+          replyText = (data?.reply || '').trim();
+        } catch (err) {
+          console.warn('Nexo AI (/api/my-bot) warning:', err);
+          replyText = `⚠️ Couldn't reach Nexo AI server right now (${err?.message || 'network/API key error'}). Make sure \`GEMINI_API_KEY\` is set in \`.env\` / Vercel Environment Variables and try again.`;
+        }
+
+        if (!replyText) {
+          replyText = 'I received your message, please try asking again!';
+        }
+
+        const botReplyIso = new Date().toISOString();
+        const botMsg = {
+          id: `m_nexo_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          isSender: false,
+          senderName: 'Nexo AI (@nexo_ai)',
+          text: replyText,
+          content: replyText,
+          created_at: botReplyIso,
+          time: new Date(botReplyIso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase(),
+          read: activeChatIdRef.current === 'bot_nexo_ai',
+        };
+
+        setChats((current) =>
+          current.map((c) =>
+            c.id === 'bot_nexo_ai'
+              ? { ...c, typing: false, messages: [...c.messages, botMsg] }
+              : c
+          )
+        );
+        syncBotMsgToSupabase(botMsg);
+      })();
+    }
+
     if (targetChatId === 'chat_placement_bot' && cleanText.trim()) {
       requestDialogflowAI({
         text: cleanText,
@@ -3169,7 +3380,7 @@ export default function App() {
       });
     }
 
-    if (focusMode && targetChat && !targetChat.isSelfChat && !targetChat.isPlacementAlert && targetChat.id !== 'chat_placement_bot') {
+    if (focusMode && targetChat && !targetChat.isSelfChat && !targetChat.isPlacementAlert && targetChat.id !== 'chat_placement_bot' && targetChat.id !== 'bot_nexo_ai') {
       setTimeout(async () => {
         const autoReplyText = await requestAI({
           mode: 'auto_reply',
@@ -3464,6 +3675,7 @@ export default function App() {
               chatWallpaper={chatWallpaper}
               myPublicJwk={myKeys?.publicJwk || null}
               onOpenMeetAndMoM={() => openHubTab('workspace', 'meet')}
+              onClearBotMemory={handleClearBotMemory}
               trustedSenderIds={trustedSenderIds}
               blockedSenderIds={blockedSenderIds}
               onTrustSender={handleTrustSender}

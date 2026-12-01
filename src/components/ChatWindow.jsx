@@ -33,6 +33,7 @@ import {
   Youtube as YoutubeIcon,
   Languages,
   Loader2,
+  Copy,
   ZoomIn,
   ZoomOut,
   RotateCcw,
@@ -276,6 +277,7 @@ export default function ChatWindow({
   chatWallpaper = 'default',
   myPublicJwk = null,
   onOpenMeetAndMoM,
+  onClearBotMemory,
   trustedSenderIds = [],
   blockedSenderIds = [],
   onTrustSender,
@@ -303,6 +305,7 @@ export default function ChatWindow({
   const [ytCommentDraft, setYtCommentDraft] = useState('');
   const [translatedMap, setTranslatedMap] = useState({});
   const [translatingMsgId, setTranslatingMsgId] = useState(null);
+  const [copiedMsgId, setCopiedMsgId] = useState(null);
   const [expandedScamTooltipId, setExpandedScamTooltipId] = useState(null);
   const [pendingExternalUrl, setPendingExternalUrl] = useState(null);
   const [lightboxImage, setLightboxImage] = useState(null);
@@ -476,6 +479,7 @@ export default function ChatWindow({
               <AvatarIcon
                 size="md"
                 isGroup={chat.isGroup}
+                isNexoAi={chat.id === 'bot_nexo_ai' || chat.isNexoAi}
                 name={chat.name}
                 avatar={chat.avatar}
                 showOnline={!isUnknownSender && chat.online}
@@ -510,6 +514,8 @@ export default function ChatWindow({
                     ? `${(chat.members?.length || 0) + 1} members`
                     : isUnknownSender
                     ? 'Unknown sender • Status & email hidden'
+                    : displayChat.id === 'bot_nexo_ai'
+                    ? (chat.typing ? 'Nexo AI is typing...' : 'Personal Gemini AI • Online')
                     : displayChat.isSelfChat
                     ? t('notesAndStudyVault')
                     : focusMode && !displayChat.isPlacementAlert
@@ -660,6 +666,22 @@ export default function ChatWindow({
                   <Wand2 className="w-4 h-4 text-[#7b2cbf]" />
                   <span>AI Placement Assistant</span>
                 </button>
+                {chat.id === 'bot_nexo_ai' && (
+                  <>
+                    <div className="border-t border-[#d1d7db]/40 dark:border-white/10 my-1" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearBotMemory?.(chat.id);
+                        setHeaderMenuOpen(false);
+                      }}
+                      className="w-full px-4 py-2 flex items-center gap-2.5 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-left cursor-pointer font-medium"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      <span>Clear Bot Memory</span>
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -1459,6 +1481,34 @@ export default function ChatWindow({
                               </button>
                             )}
 
+                            {chat.id === 'bot_nexo_ai' && !isMe && activeDisplayText && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  try {
+                                    navigator.clipboard?.writeText(activeDisplayText);
+                                    setCopiedMsgId(msg.id);
+                                    setTimeout(() => setCopiedMsgId(null), 2000);
+                                  } catch {}
+                                }}
+                                title="Copy Nexo AI reply"
+                                className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-black/5 dark:bg-white/10 hover:bg-[#0055ff]/15 hover:text-[#0055ff] dark:hover:text-sky-400 cursor-pointer transition-colors mr-1"
+                              >
+                                {copiedMsgId === msg.id ? (
+                                  <>
+                                    <Check className="w-3 h-3 text-emerald-500" />
+                                    <span className="text-emerald-600 dark:text-emerald-400">Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3 h-3" />
+                                    <span>Copy</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+
                             {(rawMsg.isEdited || rawMsg.is_edited) && (
                               <span className="italic opacity-75 mr-0.5 select-none">
                                 edited
@@ -1610,6 +1660,21 @@ export default function ChatWindow({
               </React.Fragment>
             );
           })
+        )}
+        {chat.typing && (
+          <div className="flex justify-start pt-1 animate-fadeIn">
+            <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl rounded-tl-xs bg-white dark:bg-[#202c33] text-[#111b21] dark:text-[#e9edef] shadow-bubble border border-black/5 dark:border-white/5 text-[13px]">
+              <Sparkles className="w-3.5 h-3.5 text-[#7C3AED] animate-pulse flex-shrink-0" />
+              <span className="font-medium text-[#54656f] dark:text-[#aebac1]">
+                {chat.id === 'bot_nexo_ai' ? 'Nexo AI is typing...' : `${displayChat.name} is typing...`}
+              </span>
+              <span className="inline-flex items-center gap-0.5 ml-0.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#7C3AED] animate-bounce [animation-delay:0ms]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[#2563EB] animate-bounce [animation-delay:150ms]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[#EC4899] animate-bounce [animation-delay:300ms]" />
+              </span>
+            </div>
+          </div>
         )}
         <div ref={messagesEndRef} />
       </div>
