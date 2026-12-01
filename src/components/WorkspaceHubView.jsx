@@ -266,6 +266,7 @@ export default function WorkspaceHubView({
     signOut: signOutGoogle,
   } = useGoogleAuth();
   const [syncingInbox, setSyncingInbox] = useState(false);
+  const [gmailReconnectNeeded, setGmailReconnectNeeded] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountMenuRef = useRef(null);
 
@@ -406,6 +407,7 @@ export default function WorkspaceHubView({
   const handleContinueWithGoogle = async () => {
     const res = await signInGoogle();
     if (res?.ok && res?.token) {
+      setGmailReconnectNeeded(false);
       onShowToast?.(`Connected to Google Workspace (${res.user?.email || 'Live'})!`);
       await fetchLiveGmailInbox(res.token);
     } else if (res?.error) {
@@ -471,9 +473,14 @@ export default function WorkspaceHubView({
         `https://gmail.googleapis.com/gmail/v1/users/me/messages?${params.toString()}`,
         { headers: { Authorization: `Bearer ${accessToken}` } }
       );
+      if (listRes.status === 401 || listRes.status === 403) {
+        setGmailReconnectNeeded(true);
+        return;
+      }
       if (!listRes.ok) {
         throw new Error(`Gmail API error (${listRes.status})`);
       }
+      setGmailReconnectNeeded(false);
       const listJson = await listRes.json();
       if (!Array.isArray(listJson.messages) || listJson.messages.length === 0) {
         setEmails([]);
@@ -555,23 +562,40 @@ export default function WorkspaceHubView({
     }
   };
 
-  const markEmailAsRead = (em) => {
+  const markEmailAsRead = async (em) => {
     if (!em?.id) return;
+    const hadUnreadLabel = Boolean(
+      em.labelIds?.includes('UNREAD') || (em.unread && !em.labelIds?.includes('SENT'))
+    );
+    const isSentOnly = Boolean(em.labelIds?.includes('SENT') && !em.labelIds?.includes('UNREAD'));
+
     savePersistedGmailReadId(em.id);
     setEmails((prev) =>
       prev.map((x) => (x.id === em.id ? { ...x, unread: false } : x))
     );
     setSelectedEmail((prev) => (prev?.id === em.id ? { ...prev, unread: false } : prev));
 
-    if (googleToken && !String(em.id).startsWith('em_')) {
-      fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(em.id)}/modify`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${googleToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ removeLabelIds: ['UNREAD'] }),
-      }).catch(() => {});
+    if (!googleToken || String(em.id).startsWith('em_') || !hadUnreadLabel || isSentOnly) {
+      return;
+    }
+
+    try {
+      const res = await fetch(
+        `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(em.id)}/modify`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${googleToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ removeLabelIds: ['UNREAD'] }),
+        }
+      );
+      if (res.status === 401 || res.status === 403) {
+        setGmailReconnectNeeded(true);
+      }
+    } catch {
+      // Suppress network/scope error toast cleanly
     }
   };
 
@@ -1249,6 +1273,20 @@ export default function WorkspaceHubView({
 
           {/* Center-Left Compact Gmail Thread List */}
           <div className="w-full md:w-[320px] lg:w-[350px] md:my-2 md:rounded-2xl bg-white dark:bg-[#111b21] border border-[#E0E0E0]/80 dark:border-[#222e35] flex flex-col max-h-[34vh] md:max-h-full overflow-hidden flex-shrink-0">
+            {gmailReconnectNeeded && (
+              <div className="px-3.5 py-2.5 bg-[#E8F0FE] dark:bg-[#004a77]/40 border-b border-[#A8C7FA]/50 flex items-center justify-between gap-2 text-[12px] flex-shrink-0">
+                <span className="text-[#041E49] dark:text-[#C2E7FF] font-medium truncate">
+                  Gmail read sync needs updated access
+                </span>
+                <button
+                  type="button"
+                  onClick={handleContinueWithGoogle}
+                  className="px-2.5 py-1 rounded-full bg-[#0B57D0] hover:bg-[#0842A0] text-white font-medium text-[11px] cursor-pointer whitespace-nowrap flex-shrink-0"
+                >
+                  Reconnect Gmail to sync read status
+                </button>
+              </div>
+            )}
             <div className="flex-1 overflow-y-auto divide-y divide-[#F1F3F4] dark:divide-[#222e35]">
               {syncingInbox ? (
                 <div className="p-8 flex flex-col items-center justify-center gap-2 text-[13px] text-[#5F6368]">

@@ -1,9 +1,77 @@
-import React, { useState, useRef } from 'react';
-import { Search, Play, Sparkles, Share2, BookmarkPlus, X, Loader2, ChevronDown, Mic, MicOff } from 'lucide-react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { Search, Play, Sparkles, Share2, BookmarkPlus, X, Loader2, ChevronDown, Mic, MicOff, History, ArrowUpLeft } from 'lucide-react';
 import { YouTubeLecturesIcon } from './WhatsAppIcons';
 import { requestAI } from '../lib/aiClient';
 import { YOUTUBE_CS_CATALOG, filterAndRankCatalog } from '../data/youtubeCatalog';
 import { useGoogleAuth } from '../lib/googleApis';
+
+const RECENT_YT_SEARCHES_KEY = 'nexo_yt_recent_searches_v1';
+const CS_PLACEMENT_SUGGESTIONS = [
+  'dsa gate smashers',
+  'dsa in java full course',
+  'dsa kunal kushwaha',
+  'operating system playlist',
+  'computer networks gate smashers',
+  'dbms full course',
+  'system design interview',
+  'sql placement questions',
+  'apna college dsa',
+  'striver a2z dsa sheet',
+];
+
+function fetchYouTubeJsonpSuggestions(query) {
+  if (typeof window === 'undefined' || !query.trim()) return Promise.resolve([]);
+  return new Promise((resolve) => {
+    const cbName = `__nexoYtSug_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+    const script = document.createElement('script');
+    let settled = false;
+
+    const cleanup = () => {
+      try {
+        delete window[cbName];
+      } catch {
+        window[cbName] = undefined;
+      }
+      if (script.parentNode) script.parentNode.removeChild(script);
+    };
+
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        resolve([]);
+      }
+    }, 1800);
+
+    window[cbName] = (payload) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      try {
+        const rawList = Array.isArray(payload?.[1]) ? payload[1] : [];
+        const items = rawList
+          .map((entry) => (Array.isArray(entry) ? entry[0] : entry))
+          .filter((s) => typeof s === 'string' && s.trim());
+        resolve(items);
+      } catch {
+        resolve([]);
+      }
+    };
+
+    script.src = `https://suggestqueries.google.com/complete/search?client=youtube&ds=yt&q=${encodeURIComponent(query.trim())}&callback=${cbName}`;
+    script.async = true;
+    script.onerror = () => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        cleanup();
+        resolve([]);
+      }
+    };
+    document.head.appendChild(script);
+  });
+}
 
 const TOPICS = [
   'All',
@@ -34,6 +102,115 @@ export default function YouTubeHubView({ chats = [], onSendMessageToChat, onSave
   const [targetChatId, setTargetChatId] = useState(chats[0]?.id || 'self_vault');
   const [isListening, setIsListening] = useState(false);
   const voiceRecRef = useRef(null);
+
+  // Live Autocomplete & Instant Debounced Search state
+  const [recentSearches, setRecentSearches] = useState(() => {
+    try {
+      const saved = localStorage.getItem(RECENT_YT_SEARCHES_KEY);
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [remoteSuggestions, setRemoteSuggestions] = useState([]);
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [activeSuggestionIdx, setActiveSuggestionIdx] = useState(-1);
+  const searchBoxRef = useRef(null);
+  const debounceSearchRef = useRef(null);
+  const skipFirstEmptyDebounceRef = useRef(true);
+
+  const saveSearchToHistory = (q) => {
+    const clean = (q || '').trim();
+    if (!clean) return;
+    setRecentSearches((prev) => {
+      const next = [clean, ...prev.filter((item) => item.toLowerCase() !== clean.toLowerCase())].slice(0, 8);
+      try {
+        localStorage.setItem(RECENT_YT_SEARCHES_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target)) {
+        setSuggestionsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  // Fetch JSONP YouTube suggestions + 350ms debounced instant search as user types
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (debounceSearchRef.current) clearTimeout(debounceSearchRef.current);
+
+    let cancelled = false;
+    if (q) {
+      fetchYouTubeJsonpSuggestions(q).then((items) => {
+        if (!cancelled) setRemoteSuggestions(items);
+      });
+    } else {
+      setRemoteSuggestions([]);
+    }
+
+    if (skipFirstEmptyDebounceRef.current && !q) {
+      skipFirstEmptyDebounceRef.current = false;
+      return () => {
+        cancelled = true;
+      };
+    }
+    skipFirstEmptyDebounceRef.current = false;
+
+    debounceSearchRef.current = setTimeout(() => {
+      runLiveSearch(q);
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      if (debounceSearchRef.current) clearTimeout(debounceSearchRef.current);
+    };
+  }, [searchQuery]);
+
+  const combinedSuggestions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const results = [];
+    const seen = new Set();
+
+    const addItem = (text, isRecent = false) => {
+      const t = String(text || '').trim();
+      const key = t.toLowerCase();
+      if (!t || seen.has(key)) return;
+      seen.add(key);
+      results.push({ text: t, isRecent });
+    };
+
+    // Matching recent history first
+    recentSearches
+      .filter((r) => !q || r.toLowerCase().includes(q))
+      .slice(0, 3)
+      .forEach((r) => addItem(r, true));
+
+    // Live JSONP YouTube suggestions
+    remoteSuggestions.forEach((s) => addItem(s, false));
+
+    // Instant CS & Placement suggestions
+    CS_PLACEMENT_SUGGESTIONS
+      .filter((s) => !q || s.toLowerCase().includes(q) || q.split(/\s+/).some((tok) => s.toLowerCase().includes(tok)))
+      .forEach((s) => addItem(s, false));
+
+    if (results.length < 8) {
+      CS_PLACEMENT_SUGGESTIONS.forEach((s) => {
+        if (results.length < 8 && (!q || s.toLowerCase().includes(q[0] || ''))) {
+          addItem(s, false);
+        }
+      });
+    }
+
+    return results.slice(0, 9);
+  }, [searchQuery, recentSearches, remoteSuggestions]);
 
   // In-app Player Modal with Side-by-Side AI Timestamped Notes
   const [playingVideo, setPlayingVideo] = useState(null);
@@ -147,9 +324,29 @@ export default function YouTubeHubView({ chats = [], onSendMessageToChat, onSave
     setSearching(false);
   };
 
+  const handleSelectSuggestion = (text) => {
+    if (debounceSearchRef.current) clearTimeout(debounceSearchRef.current);
+    setSearchQuery(text);
+    setSuggestionsOpen(false);
+    setActiveSuggestionIdx(-1);
+    saveSearchToHistory(text);
+    runLiveSearch(text);
+  };
+
   const handleSearchSubmit = (e) => {
     e?.preventDefault();
-    runLiveSearch(searchQuery);
+    if (debounceSearchRef.current) clearTimeout(debounceSearchRef.current);
+    const chosen =
+      suggestionsOpen && activeSuggestionIdx >= 0 && combinedSuggestions[activeSuggestionIdx]
+        ? combinedSuggestions[activeSuggestionIdx].text
+        : searchQuery;
+    setSuggestionsOpen(false);
+    setActiveSuggestionIdx(-1);
+    if (chosen.trim()) {
+      setSearchQuery(chosen);
+      saveSearchToHistory(chosen);
+    }
+    runLiveSearch(chosen);
   };
 
   const openVideoPlayer = async (vid) => {
@@ -227,57 +424,116 @@ export default function YouTubeHubView({ chats = [], onSendMessageToChat, onSave
           </h2>
         </div>
 
-        {/* Center: Authentic YouTube Split-Pill Search Bar + Voice Mic */}
-        <form
-          onSubmit={handleSearchSubmit}
-          className="flex items-center flex-1 max-w-xl min-w-[210px] order-3 sm:order-2 w-full sm:w-auto"
+        {/* Center: Authentic YouTube Split-Pill Search Bar + Live Autocomplete + Voice Mic */}
+        <div
+          ref={searchBoxRef}
+          className="relative flex items-center flex-1 max-w-xl min-w-[210px] order-3 sm:order-2 w-full sm:w-auto z-40"
         >
-          <div className="flex items-center flex-1 h-10 px-4 border border-[#CCCCCC] dark:border-[#303030] rounded-l-full bg-white dark:bg-[#121212] text-[15px] focus-within:border-[#1C62B9] dark:focus-within:border-[#1C62B9] transition-colors">
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search"
-              aria-label="Search lectures"
-              className="w-full bg-transparent text-[15px] text-[#0F0F0F] dark:text-white placeholder:text-[#606060] dark:placeholder:text-[#aaaaaa] focus:outline-none"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  runLiveSearch('');
+          <form onSubmit={handleSearchSubmit} className="flex items-center flex-1 w-full">
+            <div className="flex items-center flex-1 h-10 px-4 border border-[#CCCCCC] dark:border-[#303030] rounded-l-full bg-white dark:bg-[#121212] text-[15px] focus-within:border-[#1C62B9] dark:focus-within:border-[#1C62B9] transition-colors">
+              <input
+                type="text"
+                value={searchQuery}
+                onFocus={() => setSuggestionsOpen(true)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setSuggestionsOpen(true);
+                  setActiveSuggestionIdx(-1);
                 }}
-                aria-label="Clear search"
-                className="p-1 -mr-1.5 rounded-full hover:bg-[#F2F2F2] dark:hover:bg-[#272727] text-[#606060] dark:text-[#aaaaaa] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-          <button
-            type="submit"
-            disabled={searching}
-            title="Search"
-            aria-label="Search"
-            className="w-16 h-10 bg-[#F8F8F8] hover:bg-[#F0F0F0] dark:bg-[#222222] dark:hover:bg-[#303030] border border-l-0 border-[#CCCCCC] dark:border-[#303030] rounded-r-full flex items-center justify-center text-[#0F0F0F] dark:text-white cursor-pointer flex-shrink-0"
-          >
-            {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-5 h-5" strokeWidth={1.8} />}
-          </button>
-          <button
-            type="button"
-            onClick={handleVoiceSearch}
-            title={isListening ? 'Stop voice search' : 'Search with your voice'}
-            aria-label="Search with your voice"
-            className={`ml-3 w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 cursor-pointer transition-colors ${
-              isListening
-                ? 'bg-rose-600 text-white animate-pulse'
-                : 'bg-[#F2F2F2] hover:bg-[#E5E5E5] dark:bg-[#222222] dark:hover:bg-[#303030] text-[#0F0F0F] dark:text-white'
-            }`}
-          >
-            {isListening ? <MicOff className="w-4.5 h-4.5" /> : <Mic className="w-4.5 h-4.5" />}
-          </button>
-        </form>
+                onKeyDown={(e) => {
+                  if (!suggestionsOpen || combinedSuggestions.length === 0) return;
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setActiveSuggestionIdx((idx) => (idx + 1) % combinedSuggestions.length);
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setActiveSuggestionIdx((idx) =>
+                      idx <= 0 ? combinedSuggestions.length - 1 : idx - 1
+                    );
+                  } else if (e.key === 'Escape') {
+                    setSuggestionsOpen(false);
+                    setActiveSuggestionIdx(-1);
+                  }
+                }}
+                placeholder="Search"
+                aria-label="Search lectures"
+                autoComplete="off"
+                className="w-full bg-transparent text-[15px] text-[#0F0F0F] dark:text-white placeholder:text-[#606060] dark:placeholder:text-[#aaaaaa] focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (debounceSearchRef.current) clearTimeout(debounceSearchRef.current);
+                    setSearchQuery('');
+                    setSuggestionsOpen(true);
+                    runLiveSearch('');
+                  }}
+                  aria-label="Clear search"
+                  className="p-1 -mr-1.5 rounded-full hover:bg-[#F2F2F2] dark:hover:bg-[#272727] text-[#606060] dark:text-[#aaaaaa] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+            <button
+              type="submit"
+              disabled={searching}
+              title="Search"
+              aria-label="Search"
+              className="w-16 h-10 bg-[#F8F8F8] hover:bg-[#F0F0F0] dark:bg-[#222222] dark:hover:bg-[#303030] border border-l-0 border-[#CCCCCC] dark:border-[#303030] rounded-r-full flex items-center justify-center text-[#0F0F0F] dark:text-white cursor-pointer flex-shrink-0"
+            >
+              {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-5 h-5" strokeWidth={1.8} />}
+            </button>
+            <button
+              type="button"
+              onClick={handleVoiceSearch}
+              title={isListening ? 'Stop voice search' : 'Search with your voice'}
+              aria-label="Search with your voice"
+              className={`ml-3 w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 cursor-pointer transition-colors ${
+                isListening
+                  ? 'bg-rose-600 text-white animate-pulse'
+                  : 'bg-[#F2F2F2] hover:bg-[#E5E5E5] dark:bg-[#222222] dark:hover:bg-[#303030] text-[#0F0F0F] dark:text-white'
+              }`}
+            >
+              {isListening ? <MicOff className="w-4.5 h-4.5" /> : <Mic className="w-4.5 h-4.5" />}
+            </button>
+          </form>
+
+          {/* YouTube-Style Live Autocomplete Dropdown */}
+          {suggestionsOpen && combinedSuggestions.length > 0 && (
+            <div className="absolute left-0 right-12 top-11 bg-white dark:bg-[#212121] rounded-2xl shadow-xl border border-[#E5E5E5] dark:border-[#303030] py-2 overflow-hidden z-50">
+              {combinedSuggestions.map((sug, idx) => {
+                const isActive = idx === activeSuggestionIdx;
+                return (
+                  <button
+                    key={`${sug.text}_${idx}`}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      handleSelectSuggestion(sug.text);
+                    }}
+                    className={`w-full px-4 py-2 text-left text-[14px] flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                      isActive
+                        ? 'bg-[#F2F2F2] dark:bg-[#383838]'
+                        : 'hover:bg-[#F2F2F2] dark:hover:bg-[#303030]'
+                    } text-[#0F0F0F] dark:text-white`}
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      {sug.isRecent ? (
+                        <History className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] flex-shrink-0" />
+                      ) : (
+                        <Search className="w-4 h-4 text-[#606060] dark:text-[#aaaaaa] flex-shrink-0" />
+                      )}
+                      <span className="truncate font-medium">{sug.text}</span>
+                    </span>
+                    <ArrowUpLeft className="w-3.5 h-3.5 text-[#888888] flex-shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
 
         {/* Right: Target Chat Selector Pill */}
         <div className="flex items-center gap-2 order-2 sm:order-3 flex-shrink-0">
