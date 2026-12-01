@@ -65,7 +65,7 @@ export default function NavigationRail({
                 ) : null}
               </div>
 
-              <span className={`text-[10.5px] font-medium mt-0.5 tracking-tight truncate max-w-[60px] ${
+              <span className={`text-[10px] leading-tight text-center font-medium mt-0.5 max-w-[66px] truncate ${
                 isActive ? 'text-[#111b21] dark:text-white font-semibold' : 'text-[#54656f] dark:text-[#aebac1]'
               }`}>
                 {item.label}

@@ -18,6 +18,7 @@ import AvatarIcon from './AvatarIcon';
 import WorkspaceHubView from './WorkspaceHubView';
 import EdTechPrepView from './EdTechPrepView';
 import YouTubeHubView from './YouTubeHubView';
+import { NewGmailIcon, NewGoogleMeetIcon } from './WhatsAppIcons';
 
 export default function StatusView({
   user,
@@ -126,7 +127,7 @@ export default function StatusView({
           { id: 'statuses', label: 'Updates', icon: Radio },
           { id: 'workspace', label: 'Workspace', icon: Briefcase },
           { id: 'prep', label: 'Prep Hub', icon: Code2 },
-          { id: 'lectures', label: 'Lectures', icon: Youtube },
+          { id: 'lectures', label: 'Lectures Hub', icon: Youtube },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = mobileSubTab === tab.id;
@@ -322,15 +323,16 @@ export default function StatusView({
               className="p-3 rounded-2xl bg-[#0055ff]/10 border border-[#0055ff]/20 flex items-center justify-between text-left cursor-pointer"
             >
               <div className="flex items-center gap-3">
-                <div className="p-2 rounded-xl bg-[#0055ff] text-white">
-                  <Briefcase className="w-4 h-4" />
+                <div className="p-2 rounded-xl bg-white dark:bg-[#111b21] border border-black/5 dark:border-white/10 flex items-center gap-1.5 shadow-xs">
+                  <NewGmailIcon className="w-5 h-5" />
+                  <NewGoogleMeetIcon className="w-5 h-5" />
                 </div>
                 <div>
                   <h4 className="text-[13.5px] font-bold text-[#111b21] dark:text-white">
-                    Workspace • Gmail & Google Meet
+                    Workspace • Gmail &amp; Google Meet
                   </h4>
                   <p className="text-[11.5px] text-[#667781] dark:text-[#8696a0]">
-                    Placement inbox, Google Meet & AI notes
+                    Placement inbox, Google Meet &amp; AI notes
                   </p>
                 </div>
               </div>
@@ -356,7 +358,7 @@ export default function StatusView({
               >
                 <div className="flex items-center gap-2 mb-1">
                   <Youtube className="w-4 h-4 text-rose-600" />
-                  <span className="text-[13px] font-bold text-[#111b21] dark:text-white">Lectures</span>
+                  <span className="text-[13px] font-bold text-[#111b21] dark:text-white">Lectures Hub</span>
                 </div>
                 <p className="text-[11px] text-[#667781] dark:text-[#8696a0]">50+ CS & DSA Videos</p>
               </button>

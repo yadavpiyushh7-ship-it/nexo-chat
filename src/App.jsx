@@ -3549,6 +3549,7 @@ export default function App() {
           setActiveChatId(cId);
           setActiveNavTab('chats');
         }}
+        onShowToast={showToast}
       />
 
       <ErrorBoundary compact title="Connected Devices" onReset={() => setIsConnectedDevicesOpen(false)}>

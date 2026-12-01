@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Code2, Trophy, Share2, BookmarkPlus, ExternalLink, Flame, Building2, FileSpreadsheet, Loader2 } from 'lucide-react';
-import { useGoogleAuth, exportTrackerToGoogleSheets } from '../lib/googleApis';
+import { useGoogleAuth, exportTrackerToGoogleSheets, downloadSpreadsheetCsvFallback } from '../lib/googleApis';
 
 const DAILY_CHALLENGE = {
   id: 'lc_daily',
@@ -149,11 +149,29 @@ export default function EdTechPrepView({ chats = [], onSendMessageToChat, onSave
   const [exportedSheetUrl, setExportedSheetUrl] = useState('');
 
   const handleExportToSheets = async () => {
+    const allItems = [DAILY_CHALLENGE, ...filteredProblems];
+    const rows = [
+      ['Problem / Topic', 'Company Tags', 'Difficulty', 'Platform Link', 'Status', 'Notes'],
+      ...allItems.map((p) => [
+        `[${p.platform}] ${p.title}`,
+        p.companies.join(', '),
+        p.difficulty,
+        p.url,
+        'To Solve',
+        p.pattern,
+      ]),
+    ];
+    const sheetTitle =
+      companyFilter === 'All'
+        ? 'Nexo DSA & Placement Tracker — 2026'
+        : `Nexo DSA & Placement Tracker — 2026 (${companyFilter})`;
+
     let activeToken = googleToken;
     if (!activeToken) {
       const res = await signInGoogle();
       if (!res?.ok || !res?.token) {
-        onShowToast?.(res?.error || 'Please sign in with Google to export to Google Sheets.');
+        const fileName = downloadSpreadsheetCsvFallback({ title: sheetTitle, rows });
+        onShowToast?.(`Downloaded formatted CSV (${fileName}) — sign in with Google anytime to export directly to Google Sheets.`);
         return;
       }
       activeToken = res.token;
@@ -161,30 +179,17 @@ export default function EdTechPrepView({ chats = [], onSendMessageToChat, onSave
 
     setExportingSheet(true);
     try {
-      const allItems = [DAILY_CHALLENGE, ...filteredProblems];
-      const rows = [
-        ['Platform', 'Problem Title', 'Difficulty', 'Target Companies', 'Pattern & Complexity', 'Problem Link', 'Status'],
-        ...allItems.map((p) => [
-          p.platform,
-          p.title,
-          p.difficulty,
-          p.companies.join(', '),
-          p.pattern,
-          p.url,
-          'To Solve',
-        ]),
-      ];
-
       const { url } = await exportTrackerToGoogleSheets({
         accessToken: activeToken,
-        title: `Nexo DSA & Placement Tracker (${companyFilter})`,
+        title: sheetTitle,
         rows,
       });
       setExportedSheetUrl(url);
       window.open(url, '_blank', 'noopener,noreferrer');
-      onShowToast?.('Exported DSA & Placement tracker to Google Sheets!');
+      onShowToast?.('Exported styled & populated DSA tracker to Google Sheets!');
     } catch (err) {
-      onShowToast?.(err?.message || 'Google Sheets export failed.');
+      const fileName = downloadSpreadsheetCsvFallback({ title: sheetTitle, rows });
+      onShowToast?.(`${err?.message || 'Google Sheets sync skipped'} — Downloaded CSV fallback (${fileName}).`);
     } finally {
       setExportingSheet(false);
     }

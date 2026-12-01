@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Phone, Video, PhoneIncoming, PhoneOutgoing, PhoneMissed, Link, Plus, Check, ExternalLink, FileText } from 'lucide-react';
 import AvatarIcon from './AvatarIcon';
 import { useGoogleAuth, launchInstantGoogleMeet } from '../lib/googleApis';
+import { NewGoogleMeetIcon } from './WhatsAppIcons';
 
 export default function CallsView({ user, onStartCall, onOpenMeetAndMoM }) {
   const { token: googleToken } = useGoogleAuth();
@@ -64,8 +65,8 @@ export default function CallsView({ user, onStartCall, onOpenMeetAndMoM }) {
           {/* Prominent Google Meet Top Banner */}
           <div className="p-3.5 bg-gradient-to-r from-[#0055ff]/10 via-[#00a884]/10 to-emerald-500/10 border-b border-[#0055ff]/20 space-y-2.5">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center flex-shrink-0 shadow-xs">
-                <Video className="w-4.5 h-4.5" />
+              <div className="w-9 h-9 rounded-xl bg-white dark:bg-[#111b21] border border-black/5 dark:border-white/10 flex items-center justify-center flex-shrink-0 shadow-xs">
+                <NewGoogleMeetIcon className="w-6 h-6" />
               </div>
               <div className="min-w-0">
                 <h4 className="text-[14px] font-bold text-[#111b21] dark:text-white leading-tight">
@@ -99,7 +100,7 @@ export default function CallsView({ user, onStartCall, onOpenMeetAndMoM }) {
                 onClick={() => onOpenMeetAndMoM?.()}
                 className="flex-1 py-2 px-3 rounded-xl bg-[#0055ff] hover:bg-[#0044cc] text-white text-[12px] font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
               >
-                <FileText className="w-3.5 h-3.5" />
+                <NewGoogleMeetIcon className="w-4 h-4" />
                 <span>Google Meet</span>
               </button>
             </div>

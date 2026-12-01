@@ -97,3 +97,64 @@ export function YouTubeLecturesIcon({ className = "w-[22px] h-[22px]", active = 
     </svg>
   );
 }
+
+export const NewGmailIcon = ({ className = "w-6 h-6" }) => (
+  <svg viewBox="0 0 48 48" className={className} fill="none">
+    <defs>
+      <linearGradient id="nexoGmailLeft" x1="6" y1="12" x2="24" y2="36" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#4285F4" />
+        <stop offset="100%" stopColor="#1A73E8" />
+      </linearGradient>
+      <linearGradient id="nexoGmailTop" x1="8" y1="10" x2="40" y2="28" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#FF5252" />
+        <stop offset="52%" stopColor="#EA4335" />
+        <stop offset="100%" stopColor="#FF7043" />
+      </linearGradient>
+      <linearGradient id="nexoGmailRight" x1="34" y1="12" x2="44" y2="38" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#FBBC04" />
+        <stop offset="55%" stopColor="#34A853" />
+        <stop offset="100%" stopColor="#0F9D58" />
+      </linearGradient>
+    </defs>
+    <path
+      d="M8.5 38H14V21.8L6 15.8V35.5C6 36.88 7.12 38 8.5 38Z"
+      fill="url(#nexoGmailLeft)"
+    />
+    <path
+      d="M34 38H39.5C40.88 38 42 36.88 42 35.5V15.8L34 21.8V38Z"
+      fill="url(#nexoGmailRight)"
+    />
+    <path
+      d="M34 21.8V13.6L37.4 11.05C39.85 9.21 43.35 10.96 43.35 14.02V16.6L34 21.8Z"
+      fill="#FBBC04"
+    />
+    <path
+      d="M14 21.8V13.6L24 21.1L34 13.6V21.8L24 29.3L14 21.8Z"
+      fill="url(#nexoGmailTop)"
+    />
+    <path
+      d="M4.65 14.02C4.65 10.96 8.15 9.21 10.6 11.05L14 13.6V21.8L4.65 16.6V14.02Z"
+      fill="#C5221F"
+    />
+  </svg>
+);
+
+export const NewGoogleMeetIcon = ({ className = "w-6 h-6" }) => (
+  <svg viewBox="0 0 48 48" className={className} fill="none">
+    <defs>
+      <linearGradient id="nexoMeetBody" x1="6" y1="10" x2="34" y2="36" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#FFD600" />
+        <stop offset="72%" stopColor="#FFC107" />
+        <stop offset="93%" stopColor="#FF9E80" />
+        <stop offset="100%" stopColor="#FF80AB" />
+      </linearGradient>
+      <linearGradient id="nexoMeetHood" x1="33" y1="16" x2="44" y2="32" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#FFA000" />
+        <stop offset="100%" stopColor="#FF8F00" />
+      </linearGradient>
+    </defs>
+    <path d="M33 19.2L41.2 13.8C42.5 12.95 44 13.88 44 15.42V32.58C44 34.12 42.5 35.05 41.2 34.2L33 28.8V19.2Z" fill="url(#nexoMeetHood)" />
+    <path d="M14 10H29C31.76 10 34 12.24 34 15V33C34 35.76 31.76 38 29 38H11C8.24 38 6 35.76 6 33V18C6 13.58 9.58 10 14 10Z" fill="url(#nexoMeetBody)" />
+    <circle cx="12.5" cy="31.5" r="3" fill="#FFFFFF" />
+  </svg>
+);

@@ -51,6 +51,7 @@ import {
 import GmailComposeWindow from './GmailComposeWindow';
 import GoogleMeetWorkspace from './GoogleMeetWorkspace';
 import MeetSettingsModal, { readMeetSettings } from './MeetSettingsModal';
+import { NewGmailIcon, NewGoogleMeetIcon } from './WhatsAppIcons';
 import { supabase } from '../lib/supabase';
 
 const GMAIL_READ_STORAGE_KEY = 'nexo_gmail_read_ids';
@@ -137,30 +138,6 @@ const SAMPLE_PLACEMENT_EMAILS = [
     htmlBody: '',
   },
 ];
-
-function GmailEmblemIcon() {
-  return (
-    <svg width="24" height="18" viewBox="0 0 24 18" aria-hidden="true" className="flex-shrink-0">
-      <path fill="#4285F4" d="M1.64 18h3.82V8.73L0 4.64v11.72C0 17.27.73 18 1.64 18Z" />
-      <path fill="#34A853" d="M18.54 18h3.82c.91 0 1.64-.73 1.64-1.64V4.64l-5.46 4.09V18Z" />
-      <path fill="#FBBC04" d="M18.54 1.64v7.09L24 4.64V2.45C24 .43 21.69-.72 20.07.49l-1.53 1.15Z" />
-      <path fill="#EA4335" d="M5.46 8.73V1.64L12 6.55l6.54-4.91v7.09L12 13.64 5.46 8.73Z" />
-      <path fill="#C5221F" d="M0 2.45v2.19l5.46 4.09V1.64L3.93.49C2.31-.72 0 .43 0 2.45Z" />
-    </svg>
-  );
-}
-
-function MeetEmblemIcon() {
-  return (
-    <svg width="28" height="22" viewBox="0 0 28 22" aria-hidden="true" className="flex-shrink-0">
-      <path fill="#00832D" d="M16.5 6.35v9.3l4.65 3.6c.77.6 1.85.05 1.85-.92V3.67c0-.97-1.08-1.52-1.85-.92L16.5 6.35Z" />
-      <path fill="#0066DA" d="M0 16.05v2.45C0 19.88 1.12 21 2.5 21H5v-4.95H0Z" />
-      <path fill="#E94235" d="M5 1 0 6v3h5V1Z" />
-      <path fill="#FFBA00" d="M0 6h5v10.05H0V6Z" />
-      <path fill="#00AC47" d="M16.5 3.5c0-1.38-1.12-2.5-2.5-2.5H5v5h6.5v10H5v5h9c1.38 0 2.5-1.12 2.5-2.5V3.5Z" />
-    </svg>
-  );
-}
 
 function GoogleGIcon() {
   return (
@@ -434,6 +411,7 @@ export default function WorkspaceHubView({
     } else if (res?.error) {
       onShowToast?.(res.error);
     }
+    return res;
   };
 
   const handleGoogleSignOut = () => {
@@ -958,23 +936,24 @@ export default function WorkspaceHubView({
 
   return (
     <div
-      id={activeTab === 'gmail' ? 'nexo-gmail-workspace' : 'nexo-meet-workspace'}
+      id="nexo-workspace-root"
+      data-workspace-tab={activeTab}
       className="flex-1 h-full flex flex-col bg-[#F6F8FC] dark:bg-[#0b141a] overflow-hidden"
     >
       {/* Top Bar: Material 3 Gmail Header when activeTab === 'gmail', or Authentic Google Meet Header */}
       <div className="min-h-[64px] px-4 sm:px-5 py-2 bg-[#F6F8FC] dark:bg-[#111b21] border-b border-[#E0E0E0]/80 dark:border-[#222e35] flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
-        {/* Left Column: Gmail Emblem / Google Meet Emblem + Mode Switcher */}
+        {/* Left Column: New Gradient Gmail / Google Meet Emblem + Mode Switcher */}
         <div className="flex items-center gap-3.5 min-w-0">
           {activeTab === 'gmail' ? (
-            <div className="flex items-center gap-2.5 pr-1">
-              <GmailEmblemIcon />
+            <div className="flex items-center gap-2 pr-1">
+              <NewGmailIcon className="w-7 h-7 flex-shrink-0" />
               <span className="text-[22px] font-normal tracking-tight text-[#444746] dark:text-white">
                 Gmail
               </span>
             </div>
           ) : (
-            <div className="flex items-center gap-2.5 pr-1 min-w-0">
-              <MeetEmblemIcon />
+            <div className="flex items-center gap-2 pr-1 min-w-0">
+              <NewGoogleMeetIcon className="w-7 h-7 flex-shrink-0" />
               <span className="text-[22px] font-normal tracking-tight text-[#444746] dark:text-white truncate">
                 Google Meet
               </span>
@@ -991,7 +970,7 @@ export default function WorkspaceHubView({
                   : 'text-[#444746] dark:text-[#8696a0]'
               }`}
             >
-              <Mail className="w-3.5 h-3.5" />
+              <NewGmailIcon className="w-4 h-4 flex-shrink-0" />
               <span>Gmail</span>
             </button>
             <button
@@ -1003,7 +982,7 @@ export default function WorkspaceHubView({
                   : 'text-[#444746] dark:text-[#8696a0]'
               }`}
             >
-              <Video className="w-3.5 h-3.5" />
+              <NewGoogleMeetIcon className="w-4 h-4 flex-shrink-0" />
               <span>Google Meet</span>
             </button>
           </div>

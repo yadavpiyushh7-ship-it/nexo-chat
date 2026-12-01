@@ -22,13 +22,15 @@ html.dark {
 }
 
 @layer base {
-  html, body, input, button, textarea, select {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  html, body, #root, input, button, textarea, select {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
   }
 
+  #nexo-workspace-root,
+  #nexo-workspace-root *,
   #nexo-gmail-workspace,
   #nexo-gmail-workspace *,
   #nexo-gmail-compose,
@@ -37,7 +39,7 @@ html.dark {
   #nexo-meet-workspace *,
   #nexo-meet-settings,
   #nexo-meet-settings * {
-    font-family: 'Google Sans', 'Plus Jakarta Sans', 'Roboto', Arial, sans-serif;
+    font-family: 'Google Sans', 'Roboto', Arial, sans-serif;
   }
 
   html, body, #root {
@@ -60,7 +62,7 @@ html.dark {
     -webkit-user-select: text !important;
   }
   .font-numeric {
-    font-family: 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif !important;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
     font-variant-numeric: tabular-nums;
   }
 

@@ -44,7 +44,7 @@ const BASE_EN = {
   chats: 'Chats',
   workspace: 'Workspace',
   prep: 'Prep Hub',
-  youtube: 'Lectures',
+  youtube: 'Lectures Hub',
   updates: 'Updates',
   communities: 'Communities',
   calls: 'Calls',
@@ -119,7 +119,7 @@ const TRANSLATIONS = {
     ...BASE_EN,
     chats: 'Chats',
     prep: 'Prep Hub',
-    youtube: 'Lectures',
+    youtube: 'Lectures Hub',
     searchPlaceholder: 'Ask AI or Search @username...',
   },
   hi: {

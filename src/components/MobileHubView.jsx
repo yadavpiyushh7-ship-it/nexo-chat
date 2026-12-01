@@ -28,7 +28,7 @@ export default function MobileHubView({
         {[
           { id: 'workspace', label: 'Workspace', icon: Briefcase },
           { id: 'prep', label: 'Prep Hub', icon: Code2 },
-          { id: 'lectures', label: 'Lectures', icon: YouTubeLecturesIcon },
+          { id: 'lectures', label: 'Lectures Hub', icon: YouTubeLecturesIcon },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = subTab === tab.id;

@@ -373,19 +373,106 @@ export async function exportMomToGoogleDocs({ accessToken, title, bodyText }) {
 }
 
 /**
- * Google Sheets API: Create a live DSA & Campus Placement Tracker spreadsheet
+ * Escape and download a UTF-8 BOM CSV file as a clean offline spreadsheet fallback.
  */
-export async function exportTrackerToGoogleSheets({ accessToken, title, rows }) {
+export function downloadSpreadsheetCsvFallback({ title = 'Nexo Tracker', rows = [] } = {}) {
+  const safeRows = Array.isArray(rows) ? rows : [];
+  const csvLines = safeRows.map((row) =>
+    (Array.isArray(row) ? row : [row])
+      .map((cell) => {
+        const s = String(cell ?? '').replace(/\r?\n/g, ' ');
+        return /[",]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      })
+      .join(',')
+  );
+  const csvContent = `\uFEFF${csvLines.join('\r\n')}`;
+  const slug =
+    String(title || 'nexo-tracker')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'nexo-tracker';
+
+  if (typeof window === 'undefined') return csvContent;
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${slug}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return `${slug}.csv`;
+}
+
+function columnIndexToA1Letter(indexZeroBased) {
+  let num = indexZeroBased + 1;
+  let letters = '';
+  while (num > 0) {
+    const rem = (num - 1) % 26;
+    letters = String.fromCharCode(65 + rem) + letters;
+    num = Math.floor((num - 1) / 26);
+  }
+  return letters || 'A';
+}
+
+/**
+ * Google Sheets API: Create a titled, styled, frozen-header spreadsheet and populate all rows
+ * BEFORE returning the URL so Sheets never opens a blank "Untitled spreadsheet".
+ */
+export async function exportTrackerToGoogleSheets({ accessToken, title, rows = [] }) {
+  const sheetTitle = String(title || 'Nexo DSA & Placement Tracker — 2026').trim();
+  const safeRows = Array.isArray(rows) ? rows.filter((r) => Array.isArray(r) && r.length > 0) : [];
+  const headerRow = safeRows[0] || ['Title', 'Category', 'Status', 'Link', 'Notes'];
+  const colCount = Math.max(1, ...safeRows.map((r) => r.length), headerRow.length);
+  const endCol = columnIndexToA1Letter(colCount - 1);
+  const maxRow = Math.max(100, safeRows.length);
+
+  const createBody = {
+    properties: { title: sheetTitle },
+    sheets: [
+      {
+        properties: {
+          sheetId: 0,
+          title: 'Sheet1',
+          gridProperties: {
+            frozenRowCount: 1,
+          },
+        },
+        data: [
+          {
+            startRow: 0,
+            startColumn: 0,
+            rowData: [
+              {
+                values: headerRow.map((cell) => ({
+                  userEnteredValue: { stringValue: String(cell ?? '') },
+                  userEnteredFormat: {
+                    backgroundColor: { red: 0.102, green: 0.451, blue: 0.91 }, // #1A73E8
+                    textFormat: {
+                      foregroundColor: { red: 1, green: 1, blue: 1 },
+                      bold: true,
+                      fontSize: 10,
+                    },
+                    horizontalAlignment: 'LEFT',
+                    verticalAlignment: 'MIDDLE',
+                  },
+                })),
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+
   const createRes = await fetch('https://sheets.googleapis.com/v4/spreadsheets', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({
-      properties: { title },
-      sheets: [{ properties: { title: 'Placement & DSA Tracker' } }],
-    }),
+    body: JSON.stringify(createBody),
   });
 
   if (!createRes.ok) {
@@ -400,18 +487,96 @@ export async function exportTrackerToGoogleSheets({ accessToken, title, rows }) 
   const sheet = await createRes.json();
   const spreadsheetId = sheet.spreadsheetId;
 
-  if (Array.isArray(rows) && rows.length > 0) {
-    await fetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/A1?valueInputOption=USER_ENTERED`,
+  if (safeRows.length > 0) {
+    const putRes = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/Sheet1!A1:${endCol}${maxRow}?valueInputOption=USER_ENTERED`,
       {
         method: 'PUT',
         headers: {
           Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ values: rows }),
+        body: JSON.stringify({
+          range: `Sheet1!A1:${endCol}${maxRow}`,
+          majorDimension: 'ROWS',
+          values: safeRows,
+        }),
       }
     );
+
+    if (!putRes.ok) {
+      let msg = `Google Sheets value write failed (HTTP ${putRes.status})`;
+      try {
+        const err = await putRes.json();
+        if (err?.error?.message) msg = err.error.message;
+      } catch {}
+      throw new Error(msg);
+    }
+
+    // Re-apply header styling across full width + wrap text + auto-resize all columns cleanly
+    try {
+      await fetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            requests: [
+              {
+                repeatCell: {
+                  range: {
+                    sheetId: 0,
+                    startRowIndex: 0,
+                    endRowIndex: 1,
+                    startColumnIndex: 0,
+                    endColumnIndex: colCount,
+                  },
+                  cell: {
+                    userEnteredFormat: {
+                      backgroundColor: { red: 0.102, green: 0.451, blue: 0.91 },
+                      textFormat: {
+                        foregroundColor: { red: 1, green: 1, blue: 1 },
+                        bold: true,
+                        fontSize: 10,
+                      },
+                      verticalAlignment: 'MIDDLE',
+                    },
+                  },
+                  fields: 'userEnteredFormat(backgroundColor,textFormat,verticalAlignment)',
+                },
+              },
+              {
+                updateDimensionProperties: {
+                  range: {
+                    sheetId: 0,
+                    dimension: 'ROWS',
+                    startIndex: 0,
+                    endIndex: 1,
+                  },
+                  properties: { pixelSize: 34 },
+                  fields: 'pixelSize',
+                },
+              },
+              {
+                autoResizeDimensions: {
+                  dimensions: {
+                    sheetId: 0,
+                    dimension: 'COLUMNS',
+                    startIndex: 0,
+                    endIndex: colCount,
+                  },
+                },
+              },
+            ],
+          }),
+        }
+      );
+    } catch {
+      // Non-fatal formatting fallback; values are already populated
+    }
   }
 
   return {

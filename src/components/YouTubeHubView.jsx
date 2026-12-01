@@ -1,20 +1,20 @@
-import React, { useState } from 'react';
-import { Search, Play, Sparkles, Share2, BookmarkPlus, X, Loader2, ChevronDown } from 'lucide-react';
+import React, { useState, useRef } from 'react';
+import { Search, Play, Sparkles, Share2, BookmarkPlus, X, Loader2, ChevronDown, Mic, MicOff } from 'lucide-react';
 import { YouTubeLecturesIcon } from './WhatsAppIcons';
 import { requestAI } from '../lib/aiClient';
 import { YOUTUBE_CS_CATALOG, filterAndRankCatalog } from '../data/youtubeCatalog';
 import { useGoogleAuth } from '../lib/googleApis';
 
-const TOPICS = ['All', 'DSA', 'OS', 'CN', 'DBMS', 'System Design', 'Web Dev', 'Python', 'C++', 'Java'];
-const QUICK_QUERIES = [
-  'Apna College',
-  'Striver',
-  'Operating System',
+const TOPICS = [
+  'All',
+  'DSA',
+  'Operating Systems',
+  'Computer Networks',
   'DBMS',
+  'System Design',
+  'Apna College',
   'Gate Smashers',
-  'Love Babbar',
-  'Abdul Bari',
-  'CodeWithHarry',
+  'Placement Prep',
 ];
 
 function extractYouTubeId(url) {
@@ -32,6 +32,8 @@ export default function YouTubeHubView({ chats = [], onSendMessageToChat, onSave
   const [searching, setSearching] = useState(false);
   const [searchLabel, setSearchLabel] = useState(`Comprehensive CSE & Placement Catalog (${YOUTUBE_CS_CATALOG.length} Lectures)`);
   const [targetChatId, setTargetChatId] = useState(chats[0]?.id || 'self_vault');
+  const [isListening, setIsListening] = useState(false);
+  const voiceRecRef = useRef(null);
 
   // In-app Player Modal with Side-by-Side AI Timestamped Notes
   const [playingVideo, setPlayingVideo] = useState(null);
@@ -42,6 +44,35 @@ export default function YouTubeHubView({ chats = [], onSendMessageToChat, onSave
   const [linkInput, setLinkInput] = useState('');
   const [notesLoading, setNotesLoading] = useState(false);
   const [generatedNotes, setGeneratedNotes] = useState('');
+
+  const handleVoiceSearch = () => {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      onShowToast?.('Voice search requires Chrome or Edge browser support.');
+      return;
+    }
+    if (isListening && voiceRecRef.current) {
+      voiceRecRef.current.stop();
+      setIsListening(false);
+      return;
+    }
+    const rec = new SpeechRec();
+    rec.lang = 'en-US';
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    rec.onresult = (event) => {
+      const spoken = event.results?.[0]?.[0]?.transcript?.trim() || '';
+      if (spoken) {
+        setSearchQuery(spoken);
+        runLiveSearch(spoken);
+      }
+    };
+    rec.onerror = () => setIsListening(false);
+    rec.onend = () => setIsListening(false);
+    voiceRecRef.current = rec;
+    rec.start();
+    setIsListening(true);
+  };
 
   const runLiveSearch = async (queryText) => {
     const q = (queryText ?? searchQuery).trim();
@@ -171,127 +202,166 @@ export default function YouTubeHubView({ chats = [], onSendMessageToChat, onSave
     onShowToast?.(`Shared "${vid.title.slice(0, 32)}..." into chat!`);
   };
 
-  const filteredVideos = videos.filter(
-    (v) => activeTopic === 'All' || v.topic === activeTopic
-  );
+  const filteredVideos = videos.filter((v) => {
+    if (activeTopic === 'All') return true;
+    const hay = `${v.topic} ${v.channel} ${v.title}`.toLowerCase();
+    if (activeTopic === 'Operating Systems') return v.topic === 'OS' || hay.includes('operating system');
+    if (activeTopic === 'Computer Networks') return v.topic === 'CN' || hay.includes('computer network') || hay.includes('networking');
+    if (activeTopic === 'Placement Prep') return hay.includes('placement') || hay.includes('interview') || hay.includes('sde') || hay.includes('dsa');
+    return v.topic === activeTopic || hay.includes(activeTopic.toLowerCase());
+  });
   const displayedVideos = filteredVideos.slice(0, visibleCount);
   const hasMoreVideos = filteredVideos.length > visibleCount;
 
   return (
-    <div className="flex-1 h-full flex flex-col bg-white dark:bg-[#0b141a] overflow-hidden">
-      {/* Header */}
-      <div className="h-[64px] px-4 sm:px-6 bg-white dark:bg-[#111b21] border-b border-[#e9edef] dark:border-[#222e35] flex items-center justify-between flex-shrink-0 gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="p-2 rounded-xl bg-white dark:bg-[#111b21] border border-[#e9edef] dark:border-[#222e35]">
-            <YouTubeLecturesIcon active />
+    <div className="flex-1 h-full flex flex-col bg-white dark:bg-[#0F0F0F] overflow-hidden">
+      {/* Authentic YouTube Top Header */}
+      <div className="min-h-[64px] px-4 sm:px-6 py-2 bg-white dark:bg-[#0F0F0F] border-b border-[#e5e5e5] dark:border-[#272727] flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
+        {/* Left: Red YouTube Play Badge + Lectures Hub */}
+        <div className="flex items-center gap-2 min-w-0 flex-shrink-0">
+          <div className="p-1 rounded-lg flex items-center justify-center">
+            <YouTubeLecturesIcon active className="w-7 h-7" />
           </div>
-          <div className="min-w-0">
-            <h2 className="text-[17px] font-bold text-[#111b21] dark:text-white truncate">
-              YouTube Lectures Hub
-            </h2>
-            <p className="text-[11.5px] text-[#667781] dark:text-[#8696a0] truncate">
-              {searchLabel}
-            </p>
-          </div>
+          <h2 className="font-semibold text-[20px] tracking-tight text-[#0F0F0F] dark:text-white whitespace-nowrap">
+            Lectures Hub
+          </h2>
         </div>
 
-        <select
-          value={targetChatId}
-          onChange={(e) => setTargetChatId(e.target.value)}
-          className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#111b21] text-[12px] font-semibold text-[#111b21] dark:text-white border border-black/10 dark:border-white/10 max-w-[180px]"
+        {/* Center: Authentic YouTube Split-Pill Search Bar + Voice Mic */}
+        <form
+          onSubmit={handleSearchSubmit}
+          className="flex items-center flex-1 max-w-xl min-w-[210px] order-3 sm:order-2 w-full sm:w-auto"
         >
-          {chats.map((c) => (
-            <option key={c.id} value={c.id}>
-              Share to: {c.name}
-            </option>
-          ))}
-        </select>
+          <div className="flex items-center flex-1 h-10 px-4 border border-[#CCCCCC] dark:border-[#303030] rounded-l-full bg-white dark:bg-[#121212] text-[15px] focus-within:border-[#1C62B9] dark:focus-within:border-[#1C62B9] transition-colors">
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search"
+              aria-label="Search lectures"
+              className="w-full bg-transparent text-[15px] text-[#0F0F0F] dark:text-white placeholder:text-[#606060] dark:placeholder:text-[#aaaaaa] focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  runLiveSearch('');
+                }}
+                aria-label="Clear search"
+                className="p-1 -mr-1.5 rounded-full hover:bg-[#F2F2F2] dark:hover:bg-[#272727] text-[#606060] dark:text-[#aaaaaa] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+          <button
+            type="submit"
+            disabled={searching}
+            title="Search"
+            aria-label="Search"
+            className="w-16 h-10 bg-[#F8F8F8] hover:bg-[#F0F0F0] dark:bg-[#222222] dark:hover:bg-[#303030] border border-l-0 border-[#CCCCCC] dark:border-[#303030] rounded-r-full flex items-center justify-center text-[#0F0F0F] dark:text-white cursor-pointer flex-shrink-0"
+          >
+            {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-5 h-5" strokeWidth={1.8} />}
+          </button>
+          <button
+            type="button"
+            onClick={handleVoiceSearch}
+            title={isListening ? 'Stop voice search' : 'Search with your voice'}
+            aria-label="Search with your voice"
+            className={`ml-3 w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 cursor-pointer transition-colors ${
+              isListening
+                ? 'bg-rose-600 text-white animate-pulse'
+                : 'bg-[#F2F2F2] hover:bg-[#E5E5E5] dark:bg-[#222222] dark:hover:bg-[#303030] text-[#0F0F0F] dark:text-white'
+            }`}
+          >
+            {isListening ? <MicOff className="w-4.5 h-4.5" /> : <Mic className="w-4.5 h-4.5" />}
+          </button>
+        </form>
+
+        {/* Right: Target Chat Selector Pill */}
+        <div className="flex items-center gap-2 order-2 sm:order-3 flex-shrink-0">
+          <select
+            value={targetChatId}
+            onChange={(e) => setTargetChatId(e.target.value)}
+            className="px-3.5 py-1.5 rounded-full bg-[#F2F2F2] dark:bg-[#222222] text-[12.5px] font-medium text-[#0F0F0F] dark:text-white border border-black/10 dark:border-white/10 max-w-[185px] cursor-pointer focus:outline-none"
+          >
+            {chats.map((c) => (
+              <option key={c.id} value={c.id}>
+                Share to: {c.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Category Chips Row */}
+      <div className="px-4 sm:px-6 py-2.5 bg-white dark:bg-[#0F0F0F] border-b border-[#e5e5e5]/70 dark:border-[#272727] flex items-center gap-2 overflow-x-auto no-scrollbar flex-shrink-0">
+        {TOPICS.map((t) => (
+          <button
+            key={t}
+            type="button"
+            onClick={() => {
+              setActiveTopic(t);
+              setVisibleCount(24);
+            }}
+            className={`px-3 py-1.5 rounded-lg text-[13.5px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+              activeTopic === t
+                ? 'bg-[#0F0F0F] text-[#FFFFFF] dark:bg-white dark:text-[#0F0F0F]'
+                : 'bg-[#F2F2F2] hover:bg-[#E5E5E5] dark:bg-[#272727] dark:hover:bg-[#3F3F3F] text-[#0F0F0F] dark:text-white'
+            }`}
+          >
+            {t}
+          </button>
+        ))}
       </div>
 
       {/* Body */}
       <div className="flex-1 overflow-y-auto p-4 sm:p-6 pb-24 md:pb-6">
         <div className="max-w-5xl mx-auto space-y-5">
-          {/* Search + AI YouTube Link Analyzer */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <form onSubmit={handleSearchSubmit} className="p-4 rounded-2xl bg-white dark:bg-[#111b21] border border-black/5 dark:border-white/10 shadow-sm space-y-2.5">
-              <label className="text-[12px] font-bold uppercase tracking-wider text-[#667781] dark:text-[#8696a0] block">
-                Search Any YouTube Channel or CS Topic (25+ Videos)
-              </label>
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#8696a0]" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder='Apna College, Striver, OS, DBMS, CodeWithHarry...'
-                    className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[13.5px] text-[#111b21] dark:text-white focus:outline-none focus:ring-1 focus:ring-[#0055ff]"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={searching}
-                  className="px-4 py-2 rounded-xl bg-[#0055ff] hover:bg-[#0044cc] text-white text-[13px] font-semibold cursor-pointer flex items-center gap-1.5"
-                >
-                  {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                  <span>{searching ? 'Searching' : 'Search'}</span>
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {QUICK_QUERIES.map((q) => (
-                  <button
-                    key={q}
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery(q);
-                      runLiveSearch(q);
-                    }}
-                    className="px-2.5 py-0.5 rounded-full bg-[#f0f2f5] dark:bg-[#202c33] hover:bg-[#0055ff]/15 text-[11.5px] font-medium text-[#54656f] dark:text-[#aebac1] hover:text-[#0055ff] cursor-pointer transition-colors"
-                  >
-                    {q}
-                  </button>
-                ))}
-              </div>
-            </form>
-
-            <div className="p-4 rounded-2xl bg-white dark:bg-[#111b21] border border-black/5 dark:border-white/10 shadow-sm space-y-2.5">
-              <label className="text-[12px] font-bold uppercase tracking-wider text-[#7b2cbf] dark:text-purple-400 block">
+          {/* Status line + AI YouTube Link Analyzer */}
+          <div className="p-3.5 sm:p-4 rounded-2xl bg-[#F8F9FA] dark:bg-[#111b21] border border-black/5 dark:border-white/10 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <span className="text-[11.5px] font-bold uppercase tracking-wider text-[#7b2cbf] dark:text-purple-400 block">
                 Paste Any YouTube Link → Play + AI Notes
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={linkInput}
-                  onChange={(e) => setLinkInput(e.target.value)}
-                  placeholder="https://youtube.com/watch?v=..."
-                  className="flex-1 px-3 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[13.5px] text-[#111b21] dark:text-white focus:outline-none focus:ring-1 focus:ring-[#7b2cbf]"
-                />
+              </span>
+              <p className="text-[12px] text-[#606060] dark:text-[#aaaaaa] truncate mt-0.5">
+                {searchLabel}
+              </p>
+            </div>
+            <div className="flex gap-2 flex-1 max-w-lg">
+              <input
+                type="text"
+                value={linkInput}
+                onChange={(e) => setLinkInput(e.target.value)}
+                placeholder="https://youtube.com/watch?v=..."
+                className="flex-1 px-3.5 py-2 rounded-full bg-white dark:bg-[#202c33] border border-[#CCCCCC] dark:border-[#303030] text-[13.5px] text-[#0F0F0F] dark:text-white focus:outline-none focus:border-[#7b2cbf]"
+              />
+              <button
+                type="button"
+                onClick={() => handleGenerateNotes(linkInput)}
+                disabled={notesLoading || !linkInput.trim()}
+                className="px-4 py-2 rounded-full bg-[#00a884] hover:bg-[#008f6f] disabled:opacity-50 text-white text-[12.5px] font-semibold flex items-center gap-1.5 cursor-pointer flex-shrink-0"
+              >
+                {notesLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                <span>AI Notes</span>
+              </button>
+              {extractYouTubeId(linkInput) && (
                 <button
                   type="button"
-                  onClick={() => handleGenerateNotes(linkInput)}
-                  disabled={notesLoading || !linkInput.trim()}
-                  className="px-3.5 py-2 rounded-xl bg-[#00a884] hover:bg-[#008f6f] disabled:opacity-50 text-white text-[12.5px] font-bold flex items-center gap-1.5 cursor-pointer"
+                  onClick={() =>
+                    openVideoPlayer({
+                      videoId: extractYouTubeId(linkInput),
+                      title: 'YouTube Lecture Player',
+                      channel: 'YouTube',
+                    })
+                  }
+                  className="px-3.5 py-2 rounded-full bg-rose-600 text-white text-[12.5px] font-semibold cursor-pointer"
+                  title="Play pasted link"
                 >
-                  {notesLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                  <span>AI Notes</span>
+                  <Play className="w-4 h-4 fill-current" />
                 </button>
-                {extractYouTubeId(linkInput) && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openVideoPlayer({
-                        videoId: extractYouTubeId(linkInput),
-                        title: 'YouTube Lecture Player',
-                        channel: 'YouTube',
-                      })
-                    }
-                    className="px-3 py-2 rounded-xl bg-rose-600 text-white text-[12.5px] font-bold cursor-pointer"
-                    title="Play pasted link"
-                  >
-                    <Play className="w-4 h-4 fill-current" />
-                  </button>
-                )}
-              </div>
+              )}
             </div>
           </div>
 
@@ -328,27 +398,6 @@ export default function YouTubeHubView({ chats = [], onSendMessageToChat, onSave
               </div>
             </div>
           )}
-
-          {/* Topic Filter Pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            {TOPICS.map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => {
-                  setActiveTopic(t);
-                  setVisibleCount(24);
-                }}
-                className={`px-3 py-1 rounded-full text-[12.5px] font-semibold cursor-pointer transition-all whitespace-nowrap ${
-                  activeTopic === t
-                    ? 'bg-rose-600 text-white'
-                    : 'bg-white dark:bg-[#202c33] text-[#54656f] dark:text-[#aebac1]'
-                }`}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
 
           {/* Lecture Cards Grid (20+ results) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">

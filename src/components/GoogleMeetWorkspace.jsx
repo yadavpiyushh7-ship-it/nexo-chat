@@ -29,7 +29,9 @@ import {
   AlertCircle,
   Download,
   RefreshCw,
+  FileSpreadsheet,
 } from 'lucide-react';
+import { NewGoogleMeetIcon } from './WhatsAppIcons';
 import {
   createGoogleMeetSpace,
   createGoogleCalendarEvent,
@@ -38,6 +40,8 @@ import {
   fetchGoogleContacts,
   exportPresentationToGoogleSlides,
   exportMomToGoogleDocs,
+  exportTrackerToGoogleSheets,
+  downloadSpreadsheetCsvFallback,
 } from '../lib/googleApis';
 import { requestAI } from '../lib/aiClient';
 import { computeScheduleRange, getNextUpcomingSlot } from '../utils/dateFormatters';
@@ -212,7 +216,8 @@ export default function GoogleMeetWorkspace({
   const [momGenerating, setMomGenerating] = useState(false);
   const [momExportingDocs, setMomExportingDocs] = useState(false);
   const [momExportingSlides, setMomExportingSlides] = useState(false);
-  const [momExportUrls, setMomExportUrls] = useState({ docsUrl: '', slidesUrl: '' });
+  const [momExportingSheets, setMomExportingSheets] = useState(false);
+  const [momExportUrls, setMomExportUrls] = useState({ docsUrl: '', slidesUrl: '', sheetsUrl: '' });
   const [momChatTargetId, setMomChatTargetId] = useState('');
   const [isDictating, setIsDictating] = useState(false);
   const recognitionRef = useRef(null);
@@ -644,6 +649,65 @@ export default function GoogleMeetWorkspace({
       notify(err?.message || 'Google Slides export failed', 'error');
     } finally {
       setMomExportingSlides(false);
+    }
+  };
+
+  const handleExportMomToSheets = async () => {
+    const body = (momOutput || momNotesInput).trim();
+    if (!body) {
+      notify('Generate or write meeting notes before exporting action items', 'error');
+      return;
+    }
+    const topic = momTitle || 'Team Meeting Action Items';
+    const rawLines = body
+      .split('\n')
+      .map((l) => l.replace(/^[-*•\d.)\s]+/, '').replace(/\*\*/g, '').trim())
+      .filter((l) => l.length > 4 && !l.startsWith('###'));
+
+    const actionLines = rawLines.length > 0 ? rawLines.slice(0, 25) : [body];
+    const rows = [
+      ['Action Item', 'Owner', 'Deadline', 'Meeting Topic', 'Status'],
+      ...actionLines.map((line) => {
+        const ownerMatch = line.match(/@[a-zA-Z0-9_]+|Piyush|Placement Coordinator|Study Squad/i);
+        const deadlineMatch = line.match(/(?:by|before|on)\s+([A-Za-z]+\s+\d{1,2}(?:st|nd|rd|th)?|Friday[^,.\n]*|Saturday[^,.\n]*|Monday[^,.\n]*|Today|Tomorrow)/i);
+        return [
+          line,
+          ownerMatch ? ownerMatch[0] : currentUser?.name || 'Team',
+          deadlineMatch ? deadlineMatch[1] : 'Upcoming Sprint',
+          topic,
+          'Pending',
+        ];
+      }),
+    ];
+    const sheetTitle = 'Nexo Meeting Action Items & MoM';
+
+    let activeToken = googleAuth?.isConnected ? googleAuth.accessToken : '';
+    if (!activeToken && typeof googleAuth?.connect === 'function') {
+      const res = await googleAuth.connect();
+      if (res?.ok && res?.token) activeToken = res.token;
+    }
+
+    if (!activeToken) {
+      const fileName = downloadSpreadsheetCsvFallback({ title: sheetTitle, rows });
+      notify(`Downloaded CSV (${fileName}) — sign in with Google to sync directly to Google Sheets`);
+      return;
+    }
+
+    setMomExportingSheets(true);
+    try {
+      const { url } = await exportTrackerToGoogleSheets({
+        accessToken: activeToken,
+        title: sheetTitle,
+        rows,
+      });
+      setMomExportUrls((prev) => ({ ...prev, sheetsUrl: url }));
+      if (url) window.open(url, '_blank', 'noopener,noreferrer');
+      notify('Exported Meeting Action Items to Google Sheets!');
+    } catch (err) {
+      const fileName = downloadSpreadsheetCsvFallback({ title: sheetTitle, rows });
+      notify(`${err?.message || 'Google Sheets sync skipped'} — Downloaded CSV fallback (${fileName})`);
+    } finally {
+      setMomExportingSheets(false);
     }
   };
 
@@ -1128,7 +1192,7 @@ export default function GoogleMeetWorkspace({
                           rel="noopener noreferrer"
                           className="h-9 px-4 rounded-full bg-[#0B57D0] hover:bg-[#0842A0] text-white text-[13px] font-medium inline-flex items-center gap-1.5"
                         >
-                          <Video className="w-3.5 h-3.5" />
+                          <NewGoogleMeetIcon className="w-4 h-4" />
                           <span>Join Google Meet</span>
                         </a>
 
@@ -1667,17 +1731,30 @@ export default function GoogleMeetWorkspace({
                   <span>Generate AI Minutes (Gemini)</span>
                 </button>
 
-                {momExportUrls.docsUrl && (
-                  <a
-                    href={momExportUrls.docsUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[12.5px] text-[#0B57D0] hover:underline inline-flex items-center gap-1"
-                  >
-                    <span>Open Google Doc</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
-                )}
+                <div className="flex flex-wrap items-center gap-3">
+                  {momExportUrls.docsUrl && (
+                    <a
+                      href={momExportUrls.docsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[12.5px] text-[#0B57D0] hover:underline inline-flex items-center gap-1"
+                    >
+                      <span>Open Google Doc</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                  {momExportUrls.sheetsUrl && (
+                    <a
+                      href={momExportUrls.sheetsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[12.5px] text-[#137333] hover:underline inline-flex items-center gap-1"
+                    >
+                      <span>Open Google Sheet</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                </div>
               </div>
 
               {momOutput && (
@@ -1710,6 +1787,20 @@ export default function GoogleMeetWorkspace({
                     <BookOpen className="w-3.5 h-3.5" />
                   )}
                   <span>Export to Google Docs</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExportMomToSheets}
+                  disabled={momExportingSheets}
+                  className="h-9 px-4 rounded-full bg-[#E6F4EA] hover:bg-[#CEEAD6] text-[#137333] text-[13px] font-medium inline-flex items-center gap-1.5"
+                >
+                  {momExportingSheets ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                  )}
+                  <span>Export to Google Sheets</span>
                 </button>
 
                 <button

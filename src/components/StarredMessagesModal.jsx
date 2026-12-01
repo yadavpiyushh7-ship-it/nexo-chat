@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Star, X, ArrowRight, Bookmark, Tag, Trash2, Search } from 'lucide-react';
+import { Star, X, ArrowRight, Bookmark, Tag, Trash2, Search, FileSpreadsheet, Loader2 } from 'lucide-react';
+import { useGoogleAuth, exportTrackerToGoogleSheets, downloadSpreadsheetCsvFallback } from '../lib/googleApis';
 
 const VAULT_CATEGORIES = ['All', '#DSA', '#Placement', '#Notes', '#Important'];
 
@@ -17,9 +18,12 @@ export default function StarredMessagesModal({
   onUnstarMessage,
   onUpdateBookmarkCategory,
   onSelectChat,
+  onShowToast,
 }) {
+  const { token: googleToken, signIn: signInGoogle } = useGoogleAuth();
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [searchTerm, setSearchTerm] = useState('');
+  const [exportingSheet, setExportingSheet] = useState(false);
 
   if (!isOpen) return null;
 
@@ -35,30 +39,90 @@ export default function StarredMessagesModal({
     return matchesCat && matchesQuery;
   });
 
+  const handleExportVaultToSheets = async () => {
+    const itemsToExport = filtered.length > 0 ? filtered : starredMessages;
+    const rows = [
+      ['Category', 'Sender', 'Chat / Source', 'Date & Time', 'Saved Content', 'Attachment / Link'],
+      ...(itemsToExport.length > 0
+        ? itemsToExport.map((item) => [
+            item.category || '#Important',
+            item.isSender ? 'You' : item.senderName || item.chatName || 'Peer',
+            item.chatName || 'Chat',
+            `${item.date || 'Today'} ${item.time || ''}`.trim(),
+            item.text || item.fileName || 'Saved media item',
+            item.fileName || '',
+          ])
+        : [['#Important', 'You', 'Resource Vault', 'Today', 'No bookmarks yet — star messages to populate', '']]),
+    ];
+    const sheetTitle =
+      selectedCategory === 'All'
+        ? 'Nexo Resource Vault & Bookmarks — 2026'
+        : `Nexo Resource Vault (${selectedCategory}) — 2026`;
+
+    let activeToken = googleToken;
+    if (!activeToken) {
+      const res = await signInGoogle();
+      if (!res?.ok || !res?.token) {
+        const fileName = downloadSpreadsheetCsvFallback({ title: sheetTitle, rows });
+        onShowToast?.(`Downloaded CSV (${fileName}) — sign in with Google to export directly to Google Sheets.`);
+        return;
+      }
+      activeToken = res.token;
+    }
+
+    setExportingSheet(true);
+    try {
+      const { url } = await exportTrackerToGoogleSheets({
+        accessToken: activeToken,
+        title: sheetTitle,
+        rows,
+      });
+      window.open(url, '_blank', 'noopener,noreferrer');
+      onShowToast?.('Exported Resource Vault to Google Sheets!');
+    } catch (err) {
+      const fileName = downloadSpreadsheetCsvFallback({ title: sheetTitle, rows });
+      onShowToast?.(`${err?.message || 'Google Sheets sync skipped'} — Downloaded CSV fallback (${fileName}).`);
+    } finally {
+      setExportingSheet(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs animate-fadeIn font-sans">
       <div className="w-full max-w-xl bg-white dark:bg-[#111b21] rounded-2xl shadow-2xl border border-slate-200 dark:border-white/10 flex flex-col max-h-[88vh] overflow-hidden">
         {/* Header */}
-        <div className="h-[64px] px-5 bg-[#f0f2f5] dark:bg-[#202c33] border-b border-[#d1d7db]/80 dark:border-[#2a3942]/80 flex items-center justify-between flex-shrink-0">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-amber-500/15 text-amber-500">
+        <div className="h-[64px] px-5 bg-[#f0f2f5] dark:bg-[#202c33] border-b border-[#d1d7db]/80 dark:border-[#2a3942]/80 flex items-center justify-between flex-shrink-0 gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-2 rounded-xl bg-amber-500/15 text-amber-500 flex-shrink-0">
               <Bookmark className="w-5 h-5 fill-amber-500" />
             </div>
-            <div>
-              <h3 className="text-[16.5px] font-bold text-[#111b21] dark:text-white">
+            <div className="min-w-0">
+              <h3 className="text-[16.5px] font-bold text-[#111b21] dark:text-white truncate">
                 Resource Vault & Bookmarks ({starredMessages.length})
               </h3>
-              <p className="text-[11.5px] text-[#667781] dark:text-[#8696a0]">
+              <p className="text-[11.5px] text-[#667781] dark:text-[#8696a0] truncate">
                 Cloud-synced & preserved even when clearing chats
               </p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#54656f] dark:text-[#aebac1] cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            <button
+              type="button"
+              onClick={handleExportVaultToSheets}
+              disabled={exportingSheet}
+              className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-[11.5px] font-bold flex items-center gap-1.5 cursor-pointer shadow-xs"
+              title="Export bookmarks to Google Sheets"
+            >
+              {exportingSheet ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">Export to Sheets</span>
+            </button>
+            <button
+              onClick={onClose}
+              className="p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#54656f] dark:text-[#aebac1] cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Search & Tag Filter Bar */}
