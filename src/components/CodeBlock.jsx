@@ -83,7 +83,7 @@ function highlightLine(line) {
  */
 export function parseMessageSegments(text) {
   if (!text) return [];
-  const regex = /```([a-zA-Z0-9+#]*)\n([\s\S]*?)```/g;
+  const regex = /```([a-zA-Z0-9+#_-]*)[ \t]*\r?\n([\s\S]*?)```/g;
   const segments = [];
   let lastIndex = 0;
   let match;
@@ -96,7 +96,7 @@ export function parseMessageSegments(text) {
     segments.push({
       type: 'code',
       language: (match[1] || 'cpp').toLowerCase(),
-      code: match[2].replace(/\n$/, ''),
+      code: match[2].replace(/\r?\n$/, ''),
     });
     lastIndex = regex.lastIndex;
   }
@@ -109,20 +109,39 @@ export function parseMessageSegments(text) {
   return segments;
 }
 
+function indexToAlphaLabel(idx) {
+  let n = idx;
+  let out = '';
+  do {
+    out = String.fromCharCode(97 + (n % 26)) + out;
+    n = Math.floor(n / 26) - 1;
+  } while (n >= 0);
+  return `${out})`;
+}
+
+function cleanResidualSymbols(str) {
+  return String(str || '')
+    .replace(/\*/g, '')
+    .replace(/(?:^|\s)-{3,}(?=\s|$)/g, ' ');
+}
+
 /**
- * Renders WhatsApp-style inline rich text: *bold*, _italic_, ~strikethrough~, `inline code`
+ * Renders inline rich text cleanly without leaking raw asterisks or --- dividers:
+ * **bold**, *bold*, _italic_, ~strikethrough~, `inline code`, clickable URLs
  */
 export function renderFormattedInlineText(text, onExternalLinkClick = null) {
   if (!text) return null;
-  const pattern = /(\*[^*\n]+\*|_[^_\n]+_|~[^~\n]+~|`[^`\n]+`|https?:\/\/[^\s<>"{}|\\^`[\]]+|upi:\/\/[^\s<>"{}|\\^`[\]]+)/g;
+  const normalized = String(text).replace(/\*{3}([^*\n]+?)\*{3}/g, '**$1**');
+  const pattern = /(https?:\/\/[^\s<>"{}|\\^`[\]]+|upi:\/\/[^\s<>"{}|\\^`[\]]+|`[^`\n]+`|\*\*[^*\n]+?\*\*|\*[^*\n]+?\*|_[^_\n]+_|~[^~\n]+~)/g;
   const parts = [];
   let lastIdx = 0;
   let match;
   let key = 0;
 
-  while ((match = pattern.exec(text)) !== null) {
+  while ((match = pattern.exec(normalized)) !== null) {
     if (match.index > lastIdx) {
-      parts.push(<React.Fragment key={`t_${key++}`}>{text.slice(lastIdx, match.index)}</React.Fragment>);
+      const plain = cleanResidualSymbols(normalized.slice(lastIdx, match.index));
+      if (plain) parts.push(<React.Fragment key={`t_${key++}`}>{plain}</React.Fragment>);
     }
     const token = match[0];
     if (/^(https?:\/\/|upi:\/\/)/i.test(token)) {
@@ -144,32 +163,167 @@ export function renderFormattedInlineText(text, onExternalLinkClick = null) {
           {token}
         </a>
       );
-    } else {
-      const inner = token.slice(1, -1);
-      if (token.startsWith('*')) {
-        parts.push(<strong key={`b_${key++}`} className="font-bold">{inner}</strong>);
-      } else if (token.startsWith('_')) {
-        parts.push(<em key={`i_${key++}`} className="italic">{inner}</em>);
-      } else if (token.startsWith('~')) {
-        parts.push(<del key={`s_${key++}`} className="line-through opacity-80">{inner}</del>);
-      } else if (token.startsWith('`')) {
-        parts.push(
-          <code
-            key={`c_${key++}`}
-            className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/15 font-mono text-[12.5px]"
-          >
-            {inner}
-          </code>
-        );
-      }
+    } else if (token.startsWith('`')) {
+      parts.push(
+        <code
+          key={`c_${key++}`}
+          className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/15 font-mono text-[12.5px]"
+        >
+          {token.slice(1, -1)}
+        </code>
+      );
+    } else if (token.startsWith('**')) {
+      const inner = cleanResidualSymbols(token.slice(2, -2));
+      parts.push(
+        <strong key={`bb_${key++}`} className="font-semibold">
+          {inner}
+        </strong>
+      );
+    } else if (token.startsWith('*')) {
+      const inner = cleanResidualSymbols(token.slice(1, -1));
+      parts.push(
+        <strong key={`b_${key++}`} className="font-semibold">
+          {inner}
+        </strong>
+      );
+    } else if (token.startsWith('_')) {
+      parts.push(
+        <em key={`i_${key++}`} className="italic">
+          {cleanResidualSymbols(token.slice(1, -1))}
+        </em>
+      );
+    } else if (token.startsWith('~')) {
+      parts.push(
+        <del key={`s_${key++}`} className="line-through opacity-80">
+          {cleanResidualSymbols(token.slice(1, -1))}
+        </del>
+      );
     }
     lastIdx = pattern.lastIndex;
   }
 
-  if (lastIdx < text.length) {
-    parts.push(<React.Fragment key={`t_${key++}`}>{text.slice(lastIdx)}</React.Fragment>);
+  if (lastIdx < normalized.length) {
+    const rest = cleanResidualSymbols(normalized.slice(lastIdx));
+    if (rest) parts.push(<React.Fragment key={`t_${key++}`}>{rest}</React.Fragment>);
   }
   return parts;
+}
+
+/**
+ * Universal chat message formatter (headings, bold, numbered lists, alphabetical sub-points).
+ * Intended for plain/markdown text outside fenced ```code``` blocks.
+ */
+export function formatChatContent(text, onExternalLinkClick = null) {
+  if (!text) return null;
+  const lines = String(text).split(/\r?\n/);
+  const blocks = [];
+  let alphaIdx = 0;
+
+  lines.forEach((rawLine, idx) => {
+    const trimmed = rawLine.trim();
+
+    // Skip raw horizontal dividers like ---, ***, ___
+    if (/^([-*_])\1{2,}$/.test(trimmed)) {
+      alphaIdx = 0;
+      return;
+    }
+
+    // Preserve vertical paragraph spacing without leaking stray whitespace
+    if (!trimmed) {
+      alphaIdx = 0;
+      if (blocks.length > 0 && blocks[blocks.length - 1]?.type !== 'spacer') {
+        blocks.push({ type: 'spacer', key: `sp_${idx}` });
+      }
+      return;
+    }
+
+    // Markdown headings (# to ######): strip hashes & render bold
+    const headingMatch = rawLine.match(/^\s*#{1,6}\s+(.+)$/);
+    if (headingMatch) {
+      alphaIdx = 0;
+      const headingBody = headingMatch[1].replace(/\*{1,3}([^*\n]+?)\*{1,3}/g, '$1').replace(/\*/g, '').trim();
+      blocks.push(
+        <div key={`h_${idx}`} className="font-bold text-[15px] leading-snug pt-1">
+          {renderFormattedInlineText(headingBody, onExternalLinkClick)}
+        </div>
+      );
+      return;
+    }
+
+    // Numbered lists (1., 2., 3.)
+    const numberedMatch = rawLine.match(/^\s*(\d+\.)\s+(.+)$/);
+    if (numberedMatch) {
+      alphaIdx = 0;
+      blocks.push(
+        <div key={`num_${idx}`} className="flex items-start gap-1.5 pl-0.5 leading-[1.42]">
+          <span className="font-bold flex-shrink-0">{numberedMatch[1]}</span>
+          <span className="flex-1 min-w-0">
+            {renderFormattedInlineText(numberedMatch[2], onExternalLinkClick)}
+          </span>
+        </div>
+      );
+      return;
+    }
+
+    // Already alphabetical lists (a), b), c))
+    const alphaExistingMatch = rawLine.match(/^\s*([a-zA-Z]\))\s+(.+)$/);
+    if (alphaExistingMatch) {
+      blocks.push(
+        <div key={`alp_ex_${idx}`} className="flex items-start gap-1.5 pl-3 leading-[1.42]">
+          <span className="font-semibold flex-shrink-0">{alphaExistingMatch[1].toLowerCase()}</span>
+          <span className="flex-1 min-w-0">
+            {renderFormattedInlineText(alphaExistingMatch[2], onExternalLinkClick)}
+          </span>
+        </div>
+      );
+      return;
+    }
+
+    // Unordered bullets (* , - , • ) -> alphabetical a), b), c) resetting per block
+    const bulletMatch = rawLine.match(/^\s*(?:[-*•◦]+)\s+(.+)$/);
+    if (bulletMatch) {
+      const label = indexToAlphaLabel(alphaIdx++);
+      blocks.push(
+        <div key={`bul_${idx}`} className="flex items-start gap-1.5 pl-3 leading-[1.42]">
+          <span className="font-semibold flex-shrink-0">{label}</span>
+          <span className="flex-1 min-w-0">
+            {renderFormattedInlineText(bulletMatch[1], onExternalLinkClick)}
+          </span>
+        </div>
+      );
+      return;
+    }
+
+    // Normal paragraph line
+    alphaIdx = 0;
+    blocks.push(
+      <div key={`p_${idx}`} className="leading-[1.42]">
+        {renderFormattedInlineText(rawLine, onExternalLinkClick)}
+      </div>
+    );
+  });
+
+  // Drop trailing spacer and map spacer entries cleanly
+  while (blocks.length > 0 && blocks[blocks.length - 1]?.type === 'spacer') {
+    blocks.pop();
+  }
+
+  return blocks.map((b) =>
+    b?.type === 'spacer' ? <div key={b.key} className="h-1.5" /> : b
+  );
+}
+
+/**
+ * Strip raw markdown syntax for single-line sidebar message previews
+ */
+export function stripMarkdownForPreview(text = '') {
+  return String(text || '')
+    .replace(/```[\s\S]*?```/g, '[Code Snippet]')
+    .replace(/^\s*#{1,6}\s+/gm, '')
+    .replace(/^\s*([-*_])\1{2,}\s*$/gm, ' ')
+    .replace(/\*/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export default function CodeBlock({ language = 'cpp', code = '', onExplainCode }) {

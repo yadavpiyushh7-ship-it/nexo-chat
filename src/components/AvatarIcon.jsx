@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { User, Users, Sparkles } from 'lucide-react';
+import { User, Users } from 'lucide-react';
+import { NexoAiAvatarIcon } from './WhatsAppIcons';
 
 const SIZE_MAP = {
   xs: { box: 'w-7 h-7', icon: 'w-4 h-4' },
@@ -55,12 +56,7 @@ export default function AvatarIcon({
   return (
     <div className={`relative flex-shrink-0 inline-flex items-center justify-center select-none ${className}`}>
       {showAiBadge ? (
-        <div
-          className={`${sizeConfig.box} rounded-full bg-gradient-to-br from-[#2563EB] via-[#7C3AED] to-[#EC4899] flex items-center justify-center text-white shadow-sm ring-1 ring-white/25`}
-          title={name || 'Nexo AI'}
-        >
-          <Sparkles className={`${sizeConfig.icon} text-white ${iconClassName}`} />
-        </div>
+        <NexoAiAvatarIcon className={sizeConfig.box} />
       ) : avatar && !imgFailed ? (
         <img
           src={avatar}

@@ -158,3 +158,54 @@ export const NewGoogleMeetIcon = ({ className = "w-6 h-6" }) => (
     <circle cx="12.5" cy="31.5" r="3" fill="#FFFFFF" />
   </svg>
 );
+
+export const NexoAiAvatarIcon = ({ className = "w-10 h-10" }) => (
+  <svg viewBox="0 0 48 48" className={className} fill="none" aria-label="Nexo AI">
+    <defs>
+      <linearGradient id="nexoAiOuterBubble" x1="4" y1="6" x2="44" y2="42" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#2563EB" />
+        <stop offset="52%" stopColor="#7C3AED" />
+        <stop offset="100%" stopColor="#EC4899" />
+      </linearGradient>
+      <linearGradient id="nexoAiInnerBubble" x1="12" y1="12" x2="38" y2="36" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.95" />
+        <stop offset="100%" stopColor="#A855F7" stopOpacity="0.9" />
+      </linearGradient>
+      <filter id="nexoAiGlow" x="-20%" y="-20%" width="140%" height="140%">
+        <feGaussianBlur stdDeviation="1.6" result="blur" />
+        <feMerge>
+          <feMergeNode in="blur" />
+          <feMergeNode in="SourceGraphic" />
+        </feMerge>
+      </filter>
+    </defs>
+    {/* Back glowing bubble */}
+    <path
+      d="M14 7.5H34C38.69 7.5 42.5 11.31 42.5 16V29.5C42.5 34.19 38.69 38 34 38H20.5L13 43.2C11.9 43.95 10.4 43.16 10.4 41.82V37.4C7.55 36.12 5.5 33.05 5.5 29.5V16C5.5 11.31 9.31 7.5 14 7.5Z"
+      fill="url(#nexoAiOuterBubble)"
+    />
+    {/* Front overlapping inner bubble */}
+    <path
+      d="M15.5 11.5H32.5C35.81 11.5 38.5 14.19 38.5 17.5V27.5C38.5 30.81 35.81 33.5 32.5 33.5H20.2L15.4 36.8C14.7 37.28 13.75 36.78 13.75 35.93V33.1C11.3 32.25 9.5 30.08 9.5 27.5V17.5C9.5 14.19 12.19 11.5 15.5 11.5Z"
+      fill="url(#nexoAiInnerBubble)"
+      fillOpacity="0.45"
+      stroke="#FFFFFF"
+      strokeOpacity="0.35"
+      strokeWidth="1.2"
+    />
+    {/* Neural N + Glowing Nodes */}
+    <g filter="url(#nexoAiGlow)">
+      <path
+        d="M17.5 29.5V16.5L30.5 29.5V16.5"
+        stroke="#FFFFFF"
+        strokeWidth="3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="17.5" cy="16.5" r="2.2" fill="#E0F2FE" />
+      <circle cx="17.5" cy="29.5" r="2.2" fill="#FFFFFF" />
+      <circle cx="30.5" cy="16.5" r="2.2" fill="#FFFFFF" />
+      <circle cx="30.5" cy="29.5" r="2.2" fill="#FDE68A" />
+    </g>
+  </svg>
+);

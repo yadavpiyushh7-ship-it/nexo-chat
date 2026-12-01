@@ -30,6 +30,7 @@ import CameraCaptureModal from './CameraCaptureModal';
 import { useLanguage } from '../contexts/LanguageContext';
 import { formatSidebarTimestamp } from '../utils/dateFormatters';
 import { detectStudentIntent } from '../utils/dialogflowRouter';
+import { stripMarkdownForPreview } from './CodeBlock';
 
 export default function Sidebar({
   user,
@@ -524,7 +525,7 @@ export default function Sidebar({
                           ? locChat.subtitle
                           : lastMsg?.deletedForEveryone
                           ? t('deletedMessage')
-                          : localizedLastText.replace(/```[\s\S]*?```/g, '[Code Snippet]') || (lastMsg?.fileName ? `📎 ${lastMsg.fileName}` : '🔒 E2EE Ready')}
+                          : stripMarkdownForPreview(localizedLastText) || (lastMsg?.fileName ? `📎 ${lastMsg.fileName}` : '🔒 E2EE Ready')}
                       </p>
                     </div>
 

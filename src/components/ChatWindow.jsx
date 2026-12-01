@@ -42,8 +42,9 @@ import {
 } from 'lucide-react';
 import Composer from './Composer';
 import AvatarIcon from './AvatarIcon';
+import { NexoAiAvatarIcon } from './WhatsAppIcons';
 import InteractiveMapView from './InteractiveMapView';
-import CodeBlock, { parseMessageSegments, renderFormattedInlineText } from './CodeBlock';
+import CodeBlock, { parseMessageSegments, formatChatContent } from './CodeBlock';
 import AiToneModal from './AiToneModal';
 import { analyzeMessageForScam, isTrustedOrSystemChat } from '../lib/scamShield';
 import { getWallpaperClass } from '../lib/themeUtils';
@@ -876,6 +877,7 @@ export default function ChatWindow({
                     <div className={`flex items-center gap-1.5 mb-1 leading-tight ${isStrictImage ? 'px-2 pt-1.5' : ''}`}>
                       <AvatarIcon
                         size="xs"
+                        isNexoAi={chat.id === 'bot_nexo_ai'}
                         name={rawMsg.senderName || displayChat.name}
                         avatar={rawMsg.senderAvatar || (!chat.isGroup ? chat.avatar : null)}
                       />
@@ -1408,14 +1410,14 @@ export default function ChatWindow({
                                     }
                                   />
                                 ) : (
-                                  <span key={idx} className="whitespace-pre-wrap">
-                                    {renderFormattedInlineText(
+                                  <div key={idx} className="space-y-0.5">
+                                    {formatChatContent(
                                       seg.content,
                                       isUnknownSender && !isMe
                                         ? (clickedUrl) => setPendingExternalUrl(clickedUrl)
                                         : null
                                     )}
-                                  </span>
+                                  </div>
                                 )
                               )}
                             </div>
@@ -1664,7 +1666,11 @@ export default function ChatWindow({
         {chat.typing && (
           <div className="flex justify-start pt-1 animate-fadeIn">
             <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl rounded-tl-xs bg-white dark:bg-[#202c33] text-[#111b21] dark:text-[#e9edef] shadow-bubble border border-black/5 dark:border-white/5 text-[13px]">
-              <Sparkles className="w-3.5 h-3.5 text-[#7C3AED] animate-pulse flex-shrink-0" />
+              {chat.id === 'bot_nexo_ai' ? (
+                <NexoAiAvatarIcon className="w-5 h-5 flex-shrink-0 animate-pulse" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5 text-[#7C3AED] animate-pulse flex-shrink-0" />
+              )}
               <span className="font-medium text-[#54656f] dark:text-[#aebac1]">
                 {chat.id === 'bot_nexo_ai' ? 'Nexo AI is typing...' : `${displayChat.name} is typing...`}
               </span>

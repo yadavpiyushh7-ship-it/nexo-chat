@@ -352,10 +352,10 @@ export default function SettingsDrawer({
   const settingsItems = [
     {
       id: 'edit_profile',
-      label: 'Profile & 3D Avatar',
+      label: 'Profile',
       icon: User,
       badge: 'Syncs Live',
-      desc: 'Display name, @username, 3D/Illustrated avatars & photo',
+      desc: 'Display name, @username, avatars & photo',
       action: () => setIsEditProfileOpen(true),
     },
     {

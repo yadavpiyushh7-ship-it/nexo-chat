@@ -2,13 +2,20 @@ import React, { useState, useEffect } from 'react';
 import { X, AtSign, UserPlus, Loader2, Link2, Copy, Check, ShieldCheck, RefreshCw, Mail, Users } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import AvatarIcon from './AvatarIcon';
+import { NexoAiAvatarIcon } from './WhatsAppIcons';
 import { DEFAULT_DIRECTORY_PEERS } from '../mockData';
 import { useLanguage } from '../contexts/LanguageContext';
-import { useGoogleAuth, fetchGoogleContacts } from '../lib/googleApis';
+import { useGoogleAuth, fetchGoogleContacts, clearGoogleAuthSession } from '../lib/googleApis';
 
 export default function NewChatModal({ isOpen, onClose, onStartChat, onOpenNewGroup, currentUser }) {
   const { t } = useLanguage();
-  const { token: googleToken, isSignedIn: googleSignedIn, loading: googleLoading, signIn: signInGoogle } = useGoogleAuth();
+  const {
+    token: googleToken,
+    isSignedIn: googleSignedIn,
+    hasContactsScope,
+    loading: googleLoading,
+    signIn: signInGoogle,
+  } = useGoogleAuth();
   const [query, setQuery] = useState('');
   const [firstMessage, setFirstMessage] = useState('');
   const [dbUsers, setDbUsers] = useState([]);
@@ -17,14 +24,20 @@ export default function NewChatModal({ isOpen, onClose, onStartChat, onOpenNewGr
   const [googleContacts, setGoogleContacts] = useState([]);
   const [syncingContacts, setSyncingContacts] = useState(false);
   const [contactsError, setContactsError] = useState('');
+  const [needsGoogleConnect, setNeedsGoogleConnect] = useState(false);
 
-  const handleSyncGoogleContacts = async () => {
+  const handleSyncGoogleContacts = async ({ interactive = true } = {}) => {
     setContactsError('');
+    setNeedsGoogleConnect(false);
     let activeToken = googleToken;
-    if (!activeToken) {
+    if (!activeToken || !hasContactsScope) {
+      if (!interactive) {
+        setNeedsGoogleConnect(true);
+        return;
+      }
       const res = await signInGoogle();
       if (!res?.ok || !res?.token) {
-        setContactsError(res?.error || 'Sign in with Google to sync contacts.');
+        setNeedsGoogleConnect(true);
         return;
       }
       activeToken = res.token;
@@ -38,17 +51,36 @@ export default function NewChatModal({ isOpen, onClose, onStartChat, onOpenNewGr
         setContactsError('No contacts found in your Google Contacts.');
       }
     } catch (err) {
-      setContactsError(err?.message || 'Unable to fetch Google Contacts.');
+      const msg = String(err?.message || '');
+      const isAuth =
+        err?.status === 401 ||
+        err?.status === 403 ||
+        err?.isAuthError ||
+        /UNAUTHENTICATED|invalid authentication credentials|401|403/i.test(msg);
+      if (isAuth) {
+        clearGoogleAuthSession();
+        setGoogleContacts([]);
+        setContactsError('');
+        setNeedsGoogleConnect(true);
+      } else {
+        setContactsError(msg || 'Unable to fetch Google Contacts.');
+      }
     } finally {
       setSyncingContacts(false);
     }
   };
 
   useEffect(() => {
-    if (isOpen && googleSignedIn && googleToken && googleContacts.length === 0) {
-      handleSyncGoogleContacts();
+    if (!isOpen) return;
+    if (googleSignedIn && googleToken && hasContactsScope) {
+      if (googleContacts.length === 0) {
+        handleSyncGoogleContacts({ interactive: false });
+      }
+    } else {
+      setNeedsGoogleConnect(true);
+      setContactsError('');
     }
-  }, [isOpen, googleSignedIn, googleToken]);
+  }, [isOpen, googleSignedIn, googleToken, hasContactsScope]);
 
   const userHandle = currentUser?.username || '@piyush_dev';
   const inviteLink = `https://nexo-chat-pi.vercel.app/?connect=${encodeURIComponent(userHandle)}`;
@@ -317,11 +349,11 @@ export default function NewChatModal({ isOpen, onClose, onStartChat, onOpenNewGr
           <div className="p-3 rounded-xl bg-emerald-500/5 border border-emerald-500/20 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11.5px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-                Sync Google Contacts ({googleContacts.length})
+                Google Contacts ({googleContacts.length})
               </span>
               <button
                 type="button"
-                onClick={handleSyncGoogleContacts}
+                onClick={() => handleSyncGoogleContacts({ interactive: true })}
                 disabled={syncingContacts || googleLoading}
                 className="px-2.5 py-1 rounded-lg bg-[#00a884] hover:bg-[#008f6f] disabled:opacity-50 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
               >
@@ -330,7 +362,11 @@ export default function NewChatModal({ isOpen, onClose, onStartChat, onOpenNewGr
                 ) : (
                   <RefreshCw className="w-3 h-3" />
                 )}
-                <span>{googleSignedIn ? 'Refresh Contacts' : 'Sync Google Contacts'}</span>
+                <span>
+                  {googleSignedIn && hasContactsScope && !needsGoogleConnect
+                    ? 'Refresh Contacts'
+                    : 'Connect Google Contacts'}
+                </span>
               </button>
             </div>
 
@@ -414,7 +450,11 @@ export default function NewChatModal({ isOpen, onClose, onStartChat, onOpenNewGr
                 onClick={() => handleStart(item)}
                 className="flex items-center gap-3 p-2.5 rounded-xl hover:bg-[#f0f2f5] dark:hover:bg-[#111b21] cursor-pointer transition-colors group"
               >
-                <AvatarIcon size="sm" name={item.full_name} />
+                {item.id === 'bot_nexo_ai' || item.username === '@nexo_ai' ? (
+                  <NexoAiAvatarIcon className="w-9 h-9 flex-shrink-0" />
+                ) : (
+                  <AvatarIcon size="sm" name={item.full_name} />
+                )}
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between">
                     <h4 className="text-[14px] font-semibold text-[#111b21] dark:text-[#e9edef] truncate group-hover:text-[#0055ff] transition-colors">

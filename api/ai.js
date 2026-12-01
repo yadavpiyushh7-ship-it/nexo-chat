@@ -199,6 +199,13 @@ Generate a polite, helpful automated reply letting them know you're in a study/e
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        systemInstruction: {
+          parts: [
+            {
+              text: "Never use #, ##, ### headings, *, ** asterisks, or --- dividers in your replies. Use plain line breaks for section titles, numbered lists (1., 2., 3.) for main steps, and alphabetical labels (a), b), c)) for sub-points.",
+            },
+          ],
+        },
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: {
           temperature: 0.7,

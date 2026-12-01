@@ -19,6 +19,8 @@ export const GOOGLE_OAUTH_SCOPES = [
 
 const TOKEN_STORAGE_KEY = 'nexo_google_oauth_token';
 const USER_STORAGE_KEY = 'nexo_google_oauth_user';
+const EXPIRY_STORAGE_KEY = 'nexo_google_oauth_expires_at';
+const SCOPES_STORAGE_KEY = 'nexo_google_oauth_scopes';
 const AUTH_EVENT_NAME = 'nexo-google-auth-changed';
 const DEFAULT_GOOGLE_CLIENT_ID = '820142913816-jr2pcg3iujlj6qp311e3vlhq552me9kk.apps.googleusercontent.com';
 
@@ -59,16 +61,33 @@ function readStoredAuth() {
     const token = sessionStorage.getItem(TOKEN_STORAGE_KEY) || null;
     const rawUser = sessionStorage.getItem(USER_STORAGE_KEY);
     const user = rawUser ? JSON.parse(rawUser) : null;
-    return { token, user };
+    const expiresAt = Number(sessionStorage.getItem(EXPIRY_STORAGE_KEY) || 0);
+    const scopes = sessionStorage.getItem(SCOPES_STORAGE_KEY) || '';
+    if (token && expiresAt && Date.now() >= expiresAt) {
+      sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+      sessionStorage.removeItem(USER_STORAGE_KEY);
+      sessionStorage.removeItem(EXPIRY_STORAGE_KEY);
+      sessionStorage.removeItem(SCOPES_STORAGE_KEY);
+      return { token: null, user: null, expiresAt: 0, scopes: '' };
+    }
+    return { token, user, expiresAt, scopes };
   } catch {
-    return { token: null, user: null };
+    return { token: null, user: null, expiresAt: 0, scopes: '' };
   }
 }
 
-function writeStoredAuth(token, user) {
+function writeStoredAuth(token, user, { expiresIn = 3500, scopes = GOOGLE_OAUTH_SCOPES } = {}) {
   try {
-    if (token) sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
-    else sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+    if (token) {
+      sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+      const exp = Date.now() + Math.max(60, Number(expiresIn) || 3500) * 1000;
+      sessionStorage.setItem(EXPIRY_STORAGE_KEY, String(exp));
+      sessionStorage.setItem(SCOPES_STORAGE_KEY, scopes || GOOGLE_OAUTH_SCOPES);
+    } else {
+      sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+      sessionStorage.removeItem(EXPIRY_STORAGE_KEY);
+      sessionStorage.removeItem(SCOPES_STORAGE_KEY);
+    }
 
     if (user) sessionStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
     else sessionStorage.removeItem(USER_STORAGE_KEY);
@@ -76,6 +95,10 @@ function writeStoredAuth(token, user) {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event(AUTH_EVENT_NAME));
   }
+}
+
+export function clearGoogleAuthSession() {
+  writeStoredAuth(null, null);
 }
 
 export function useGoogleAuth() {
@@ -135,8 +158,11 @@ export function useGoogleAuth() {
               }
             } catch {}
 
-            writeStoredAuth(accessToken, profile);
-            setAuth({ token: accessToken, user: profile });
+            writeStoredAuth(accessToken, profile, {
+              expiresIn: tokenResponse.expires_in,
+              scopes: tokenResponse.scope || GOOGLE_OAUTH_SCOPES,
+            });
+            setAuth(readStoredAuth());
             setLoading(false);
             resolve({ ok: true, token: accessToken, user: profile });
           },
@@ -159,14 +185,20 @@ export function useGoogleAuth() {
       }
     } catch {}
     writeStoredAuth(null, null);
-    setAuth({ token: null, user: null });
+    setAuth({ token: null, user: null, expiresAt: 0, scopes: '' });
     setError('');
   }, []);
+
+  const hasContactsScope = Boolean(
+    auth.token &&
+      (!auth.scopes || String(auth.scopes).includes('contacts'))
+  );
 
   return {
     token: auth.token,
     user: auth.user,
     isSignedIn: Boolean(auth.token && auth.user),
+    hasContactsScope,
     loading,
     error,
     clearError: () => setError(''),
@@ -179,6 +211,12 @@ export function useGoogleAuth() {
  * Google People API: Fetch friends/contacts with names, emails & photos
  */
 export async function fetchGoogleContacts(accessToken) {
+  if (!accessToken) {
+    const err = new Error('Google Contacts access token missing.');
+    err.status = 401;
+    err.isAuthError = true;
+    throw err;
+  }
   const res = await fetch(
     'https://people.googleapis.com/v1/people/me/connections?personFields=names,emailAddresses,photos&pageSize=30',
     { headers: { Authorization: `Bearer ${accessToken}` } }
@@ -186,10 +224,16 @@ export async function fetchGoogleContacts(accessToken) {
   if (!res.ok) {
     let msg = `Google People API returned HTTP ${res.status}`;
     try {
-      const err = await res.json();
-      if (err?.error?.message) msg = err.error.message;
+      const errJson = await res.json();
+      if (errJson?.error?.message) msg = errJson.error.message;
     } catch {}
-    throw new Error(msg);
+    if (res.status === 401 || res.status === 403 || /UNAUTHENTICATED|invalid authentication credentials/i.test(msg)) {
+      writeStoredAuth(null, null);
+    }
+    const apiErr = new Error(msg);
+    apiErr.status = res.status;
+    apiErr.isAuthError = res.status === 401 || res.status === 403;
+    throw apiErr;
   }
   const data = await res.json();
   const connections = Array.isArray(data.connections) ? data.connections : [];

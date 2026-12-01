@@ -436,6 +436,7 @@ export default function Composer({
         const ext = getFileExtension(file.name);
         return {
           kind,
+          rawFile: file,
           rawSrc: dataUrl,
           fileName: file.name || `File_${Date.now()}`,
           fileSize: formatExactFileSize(file.size),
@@ -506,6 +507,7 @@ export default function Composer({
             fileName: item.fileName,
             fileSize: processed.approxSize || item.fileSize || undefined,
             fileExt: item.fileExt || 'JPG',
+            rawFile: item.rawFile || null,
           });
         } else {
           const mediaKind =
@@ -519,6 +521,7 @@ export default function Composer({
             fileName: item.fileName,
             fileSize: item.fileSize,
             fileExt: item.fileExt,
+            rawFile: item.rawFile || null,
             isUncompressed: true,
           });
         }

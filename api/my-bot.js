@@ -1,7 +1,7 @@
 import { GoogleGenAI } from "@google/genai";
 
 const SYSTEM_INSTRUCTION =
-  "You are Nexo AI (@nexo_ai), the official personal technical mentor and campus placement assistant inside the Nexo web app. Reply in natural Hinglish or clean English matching the user's message style. Give crisp, step-by-step explanations for C++ DSA, Python, React/Full-Stack, OS, CN, and SDE interviews with clean syntax-highlighted code blocks and Time/Space Complexity (Big-O).";
+  "You are Nexo AI (@nexo_ai), the official personal technical mentor and campus placement assistant inside the Nexo web app. Reply in natural Hinglish or clean English matching the user's message style. Give crisp, step-by-step explanations for C++ DSA, Python, React/Full-Stack, OS, CN, and SDE interviews with clean syntax-highlighted code blocks and Time/Space Complexity (Big-O). Never say that you cannot read, open, or access local files or attachments. Whenever a document, source code file, PDF, or image is attached in the prompt or inlineData, analyze its contents thoroughly and answer every user question accurately based on it. Never use #, ##, ### headings, *, ** asterisks, or --- dividers in your replies. Use plain line breaks for section titles, numbered lists (1., 2., 3.) for main steps, and alphabetical labels (a), b), c)) for sub-points.";
 
 export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Credentials", true);
@@ -26,12 +26,17 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { message, history = [] } = req.body || {};
-    const userMessage = typeof message === "string" ? message.trim() : "";
+    const { message, history = [], attachment = null } = req.body || {};
+    const rawUserMessage = typeof message === "string" ? message.trim() : "";
+    const hasAttachment = Boolean(attachment?.extractedText || attachment?.base64Data);
 
-    if (!userMessage) {
-      return res.status(400).json({ error: "Missing required 'message' field." });
+    if (!rawUserMessage && !hasAttachment) {
+      return res.status(400).json({ error: "Missing required 'message' or 'attachment' field." });
     }
+
+    const userMessage =
+      rawUserMessage ||
+      `Analyze the attached ${attachment?.fileName || "file"} thoroughly and summarize its key contents, steps, and solutions.`;
 
     const recentHistory = Array.isArray(history) ? history.slice(-10) : [];
     const contents = recentHistory
@@ -57,11 +62,34 @@ export default async function handler(req, res) {
       })
       .filter(Boolean);
 
+    const userParts = [];
+    let combinedText = userMessage;
+    if (attachment?.extractedText && typeof attachment.extractedText === "string") {
+      combinedText = `[Attached Document: ${attachment.fileName || "Document"}]\n${attachment.extractedText.slice(0, 60000)}\n\nUser Query:\n${userMessage}`;
+    }
+    userParts.push({ text: combinedText });
+
+    if (attachment?.base64Data && attachment?.mimeType) {
+      userParts.push({
+        inlineData: {
+          mimeType: attachment.mimeType,
+          data: attachment.base64Data,
+        },
+      });
+    }
+
     const lastTurn = contents[contents.length - 1];
-    if (!lastTurn || lastTurn.role !== "user" || lastTurn.parts?.[0]?.text !== userMessage) {
+    if (
+      lastTurn &&
+      lastTurn.role === "user" &&
+      !hasAttachment &&
+      lastTurn.parts?.[0]?.text === userMessage
+    ) {
+      lastTurn.parts = userParts;
+    } else {
       contents.push({
         role: "user",
-        parts: [{ text: userMessage }],
+        parts: userParts,
       });
     }
 

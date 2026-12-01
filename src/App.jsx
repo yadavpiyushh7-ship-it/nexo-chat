@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import mammoth from 'mammoth/mammoth.browser';
 import NavigationRail from './components/NavigationRail';
 import MobileNavBar from './components/MobileNavBar';
 import Sidebar from './components/Sidebar';
@@ -214,20 +215,42 @@ export default function App() {
   // 5. Chat & Campus Workspace State (Persistent across reloads via localStorage + Supabase)
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFolder, setActiveFolder] = useState('all');
+  const [pinnedChatIds, setPinnedChatIds] = useState(() => {
+    try {
+      const saved = localStorage.getItem('nexo_pinned_chat_ids_v1');
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
   const [chats, setChats] = useState(() => {
     try {
       const isInit = localStorage.getItem('nexo_initialized') === '1';
       const saved = localStorage.getItem('nexo_chats_v2');
+      const savedPins = (() => {
+        try {
+          const p = JSON.parse(localStorage.getItem('nexo_pinned_chat_ids_v1') || '[]');
+          return Array.isArray(p) ? p : [];
+        } catch {
+          return [];
+        }
+      })();
       if (isInit && saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
           const hasNexoAi = parsed.some((c) => c.id === 'bot_nexo_ai');
-          return hasNexoAi
-            ? parsed.map((c) => (c.id === 'bot_nexo_ai' ? { ...c, pinned: true, online: true, typing: false } : c))
-            : [createNexoAiChat(), ...parsed];
+          const withNexoAi = hasNexoAi ? parsed : [createNexoAiChat(), ...parsed];
+          localStorage.setItem('nexo_pins_v3_migrated', '1');
+          return withNexoAi.map((c) => ({
+            ...c,
+            pinned: savedPins.includes(c.id),
+            ...(c.id === 'bot_nexo_ai' ? { online: true, typing: false } : {}),
+          }));
         }
       }
       localStorage.setItem('nexo_initialized', '1');
+      localStorage.setItem('nexo_pins_v3_migrated', '1');
     } catch {}
     return createCampusWorkspaceChats(user);
   });
@@ -238,6 +261,13 @@ export default function App() {
   const [replyingTo, setReplyingTo] = useState(null);
   const fileChunkBufferRef = useRef({});
   const peerAvatarsRef = useRef({});
+  const nexoAiLastDocRef = useRef(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('nexo_pinned_chat_ids_v1', JSON.stringify(pinnedChatIds));
+    } catch {}
+  }, [pinnedChatIds]);
 
   // Persist chats & messages across browser reloads
   useEffect(() => {
@@ -1930,22 +1960,18 @@ export default function App() {
           if (focusMode && !c.isPlacementAlert) return false;
           return c.unreadCount > 0 && c.status !== 'pending';
         }
-        if (activeFolder === 'favourites') return Boolean(c.pinned || c.isFavourite) && c.status !== 'pending';
+        if (activeFolder === 'favourites') return Boolean(pinnedChatIds.includes(c.id) || c.isFavourite) && c.status !== 'pending';
         if (activeFolder === 'friends') return !c.isGroup && !c.isSelfChat && c.id !== 'chat_placement_bot' && c.id !== 'bot_nexo_ai' && c.status !== 'pending';
         if (activeFolder === 'requests') return c.status === 'pending';
         if (activeFolder === 'groups') return Boolean(c.isGroup) && c.status !== 'pending';
         return c.folder === activeFolder;
       })
       .sort((a, b) => {
-        if (a.id === 'bot_nexo_ai') return -1;
-        if (b.id === 'bot_nexo_ai') return 1;
-        if (a.isSelfChat) return -1;
-        if (b.isSelfChat) return 1;
-        if (a.isPlacementAlert && !b.isPlacementAlert) return -1;
-        if (b.isPlacementAlert && !a.isPlacementAlert) return 1;
-        return (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+        const aPin = pinnedChatIds.includes(a.id) ? 1 : 0;
+        const bPin = pinnedChatIds.includes(b.id) ? 1 : 0;
+        return bPin - aPin;
       });
-  }, [chats, searchQuery, activeFolder, focusMode]);
+  }, [chats, searchQuery, activeFolder, focusMode, pinnedChatIds]);
 
   // Request actions
   const handleAcceptRequest = (chatId) => {
@@ -2129,7 +2155,14 @@ export default function App() {
   };
 
   const handlePinChat = (id) => {
-    setChats(chats.map((c) => (c.id === id ? { ...c, pinned: !c.pinned } : c)));
+    const isCurrentlyPinned = pinnedChatIds.includes(id);
+    const nextPinnedIds = isCurrentlyPinned
+      ? pinnedChatIds.filter((pid) => pid !== id)
+      : [id, ...pinnedChatIds];
+    setPinnedChatIds(nextPinnedIds);
+    setChats((prev) =>
+      prev.map((c) => (c.id === id ? { ...c, pinned: !isCurrentlyPinned } : c))
+    );
   };
 
   const handleDeleteChat = (id) => {
@@ -2140,6 +2173,7 @@ export default function App() {
     }
     setChats(chats.filter((c) => c.id !== id));
     setArchivedChats(archivedChats.filter((c) => c.id !== id));
+    setPinnedChatIds((prev) => prev.filter((pid) => pid !== id));
     if (activeChatId === id) setActiveChatId('self_vault');
     if (selectedContactForDetails?.id === id) setSelectedContactForDetails(null);
   };
@@ -2152,11 +2186,16 @@ export default function App() {
 
   const handleClearBotMemory = async (id = 'bot_nexo_ai') => {
     const clearedIso = new Date().toISOString();
+    nexoAiLastDocRef.current = null;
     try {
       localStorage.setItem('nexo_bot_ai_cleared_at', String(new Date(clearedIso).getTime()));
     } catch {}
     setChats((prev) =>
-      prev.map((c) => (c.id === id ? { ...createNexoAiChat(), typing: false } : c))
+      prev.map((c) =>
+        c.id === id
+          ? { ...createNexoAiChat(), pinned: pinnedChatIds.includes(id), typing: false }
+          : c
+      )
     );
     const uid = userRef.current?.id;
     if (isValidUUID(uid)) {
@@ -2605,7 +2644,7 @@ export default function App() {
       members,
       folder: 'groups',
       status: 'accepted',
-      pinned: true,
+      pinned: false,
       online: true,
       unreadCount: 0,
       lastSeen: `${members.length + 1} participants`,
@@ -2905,7 +2944,10 @@ export default function App() {
       localStorage.setItem('nexo_user', JSON.stringify(freshUser));
       localStorage.setItem('nexo_user_profile', JSON.stringify(freshUser));
       localStorage.removeItem('nexo_invite_profile_done');
+      localStorage.removeItem('nexo_pinned_chat_ids_v1');
     } catch {}
+    nexoAiLastDocRef.current = null;
+    setPinnedChatIds([]);
     const freshChats = createCampusWorkspaceChats(freshUser);
     setChats(freshChats);
     setBookmarkedVault(INITIAL_BOOKMARKS);
@@ -2932,6 +2974,7 @@ export default function App() {
     const fileSize = !isString ? (payload.fileSize || null) : null;
     const fileExt = !isString ? (payload.fileExt || null) : null;
     const mimeType = !isString ? (payload.mimeType || null) : null;
+    const rawFile = !isString ? (payload.rawFile || null) : null;
     const poll = !isString ? (payload.poll || null) : null;
     const event = !isString ? (payload.event || null) : null;
     const contactCard = !isString ? (payload.contactCard || null) : null;
@@ -3253,7 +3296,7 @@ export default function App() {
       }
     }
 
-    if (targetChatId === 'bot_nexo_ai' && cleanText.trim()) {
+    if (targetChatId === 'bot_nexo_ai' && (cleanText.trim() || image || attachment || rawFile)) {
       const syncBotMsgToSupabase = (msgObj) => {
         const uid = userRef.current?.id;
         if (!isValidUUID(uid)) return;
@@ -3262,7 +3305,8 @@ export default function App() {
           id: msgObj.id,
           isSender: Boolean(msgObj.isSender),
           senderName: msgObj.senderName,
-          text: msgObj.text,
+          text: msgObj.text || (msgObj.fileName ? `📎 Attached: ${msgObj.fileName}` : ''),
+          fileName: msgObj.fileName || null,
           created_at: msgObj.created_at,
         })}`;
         supabase
@@ -3308,10 +3352,117 @@ export default function App() {
       (async () => {
         let replyText = '';
         try {
+          const dataUrlToBytes = (dataUrl) => {
+            const commaIdx = String(dataUrl || '').indexOf(',');
+            const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : String(dataUrl || '');
+            const bin = atob(b64);
+            const arr = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i += 1) arr[i] = bin.charCodeAt(i);
+            return { arr, b64 };
+          };
+
+          const TEXT_CODE_EXTS = new Set([
+            'txt', 'md', 'csv', 'json', 'cpp', 'c', 'h', 'hpp',
+            'py', 'js', 'jsx', 'ts', 'tsx', 'html', 'css', 'sql', 'java',
+          ]);
+          const INLINE_MIMES = new Set([
+            'application/pdf',
+            'image/png',
+            'image/jpeg',
+            'image/webp',
+          ]);
+
+          let preparedAttachment = null;
+          const hasUploadedMedia = Boolean(rawFile || attachment || image);
+          if (hasUploadedMedia) {
+            const resolvedName = rawFile?.name || fileName || (image ? 'Uploaded_Image.jpg' : 'Uploaded_Document');
+            const extLower = (
+              (fileExt || (resolvedName.includes('.') ? resolvedName.split('.').pop() : ''))
+            ).toLowerCase();
+            const rawMime = (rawFile?.type || mimeType || '').toLowerCase();
+            const resolvedMime =
+              rawMime ||
+              (extLower === 'pdf'
+                ? 'application/pdf'
+                : extLower === 'png'
+                ? 'image/png'
+                : extLower === 'webp'
+                ? 'image/webp'
+                : image
+                ? 'image/jpeg'
+                : 'application/octet-stream');
+            const srcDataUrl = image || attachment || '';
+
+            if (extLower === 'docx' || resolvedMime.includes('wordprocessingml.document')) {
+              const arrayBuffer = rawFile
+                ? await rawFile.arrayBuffer()
+                : dataUrlToBytes(srcDataUrl).arr.buffer;
+              const { value } = await mammoth.extractRawText({ arrayBuffer });
+              preparedAttachment = {
+                fileName: resolvedName,
+                mimeType: resolvedMime,
+                extractedText: (value || '').trim(),
+              };
+            } else if (TEXT_CODE_EXTS.has(extLower) || resolvedMime.startsWith('text/')) {
+              let extractedText = '';
+              if (rawFile && typeof rawFile.text === 'function') {
+                extractedText = await rawFile.text();
+              } else if (srcDataUrl.startsWith('data:')) {
+                extractedText = new TextDecoder('utf-8').decode(dataUrlToBytes(srcDataUrl).arr);
+              }
+              preparedAttachment = {
+                fileName: resolvedName,
+                mimeType: resolvedMime || 'text/plain',
+                extractedText: (extractedText || '').trim(),
+              };
+            } else if (INLINE_MIMES.has(resolvedMime) || extLower === 'pdf' || Boolean(image)) {
+              const finalMime =
+                extLower === 'pdf'
+                  ? 'application/pdf'
+                  : resolvedMime === 'image/jpg'
+                  ? 'image/jpeg'
+                  : INLINE_MIMES.has(resolvedMime)
+                  ? resolvedMime
+                  : 'image/jpeg';
+              let base64Data = '';
+              if (srcDataUrl && srcDataUrl.includes('base64,')) {
+                base64Data = srcDataUrl.split('base64,')[1] || '';
+              } else if (rawFile) {
+                const buf = new Uint8Array(await rawFile.arrayBuffer());
+                let binStr = '';
+                for (let i = 0; i < buf.length; i += 1) binStr += String.fromCharCode(buf[i]);
+                base64Data = btoa(binStr);
+              }
+              if (base64Data) {
+                preparedAttachment = {
+                  fileName: resolvedName,
+                  mimeType: finalMime,
+                  base64Data,
+                };
+              }
+            }
+
+            if (preparedAttachment) {
+              nexoAiLastDocRef.current = preparedAttachment;
+            }
+          } else if (nexoAiLastDocRef.current) {
+            preparedAttachment = nexoAiLastDocRef.current;
+          }
+
+          const messageToSend =
+            cleanText.trim() ||
+            (preparedAttachment
+              ? `Analyze ${preparedAttachment.fileName} and explain its contents step by step.`
+              : '');
+
           const res = await fetch('/api/my-bot', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ message: cleanText, history }),
+            body: JSON.stringify({
+              message: messageToSend,
+              history,
+              attachment: preparedAttachment,
+            }),
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
