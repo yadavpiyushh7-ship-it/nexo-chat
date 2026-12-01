@@ -11,6 +11,7 @@ export default function MobileHubView({
   onSendMessageToChat,
   onSaveToVault,
   onShowToast,
+  onStartCall,
   initialSubTab = 'workspace',
   workspaceInitialTab = 'gmail',
 }) {
@@ -57,6 +58,7 @@ export default function MobileHubView({
             onSendMessageToChat={onSendMessageToChat}
             onSaveToVault={onSaveToVault}
             onShowToast={onShowToast}
+            onStartCall={onStartCall}
             initialTab={workspaceInitialTab}
           />
         ) : subTab === 'prep' ? (

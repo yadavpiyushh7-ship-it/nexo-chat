@@ -3326,6 +3326,7 @@ export default function App() {
           onSendMessageToChat={sendMessageToChat}
           onSaveToVault={handleSaveSummaryToVault}
           onShowToast={showToast}
+          onStartCall={(callData) => setActiveCall(callData)}
           initialSubTab={hubSubTab}
           workspaceInitialTab={workspaceInitialTab}
         />
@@ -3353,6 +3354,7 @@ export default function App() {
           onSendMessageToChat={sendMessageToChat}
           onSaveToVault={handleSaveSummaryToVault}
           onShowToast={showToast}
+          onStartCall={(callData) => setActiveCall(callData)}
           initialTab={workspaceInitialTab}
         />
       ) : activeNavTab === 'prep' ? (

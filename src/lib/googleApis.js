@@ -9,6 +9,7 @@ export const GOOGLE_OAUTH_SCOPES = [
   'https://www.googleapis.com/auth/meetings.space.created',
   'https://www.googleapis.com/auth/contacts.readonly',
   'https://www.googleapis.com/auth/presentations',
+  'https://www.googleapis.com/auth/documents',
   'https://www.googleapis.com/auth/spreadsheets',
   'https://www.googleapis.com/auth/youtube.readonly',
   'https://www.googleapis.com/auth/admin.directory.user.readonly',
@@ -318,6 +319,56 @@ export async function exportPresentationToGoogleSlides({ accessToken, title, bod
   return {
     presentationId,
     url: `https://docs.google.com/presentation/d/${presentationId}/edit`,
+  };
+}
+
+/**
+ * Google Docs API: Create a formatted Minutes of Meeting document
+ */
+export async function exportMomToGoogleDocs({ accessToken, title, bodyText }) {
+  const createRes = await fetch('https://docs.googleapis.com/v1/documents', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ title: title || 'Nexo Minutes of Meeting' }),
+  });
+
+  if (!createRes.ok) {
+    let msg = `Google Docs API returned HTTP ${createRes.status}`;
+    try {
+      const err = await createRes.json();
+      if (err?.error?.message) msg = err.error.message;
+    } catch {}
+    throw new Error(msg);
+  }
+
+  const doc = await createRes.json();
+  const documentId = doc.documentId;
+  const cleanText = `${title || 'Minutes of Meeting'}\n\n${(bodyText || '').replace(/\*\*/g, '')}`;
+
+  await fetch(`https://docs.googleapis.com/v1/documents/${documentId}:batchUpdate`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      requests: [
+        {
+          insertText: {
+            location: { index: 1 },
+            text: cleanText,
+          },
+        },
+      ],
+    }),
+  });
+
+  return {
+    documentId,
+    url: `https://docs.google.com/document/d/${documentId}/edit`,
   };
 }
 

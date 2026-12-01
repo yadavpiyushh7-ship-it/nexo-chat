@@ -61,7 +61,7 @@ export default function CallsView({ user, onStartCall, onOpenMeetAndMoM }) {
         </div>
 
         <div className="flex-1 overflow-y-auto divide-y divide-[#d1d7db]/20 dark:divide-[#2a3942]/30 pb-20 md:pb-4">
-          {/* Prominent Google Meet & AI MoM Top Banner */}
+          {/* Prominent Google Meet Top Banner */}
           <div className="p-3.5 bg-gradient-to-r from-[#0055ff]/10 via-[#00a884]/10 to-emerald-500/10 border-b border-[#0055ff]/20 space-y-2.5">
             <div className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center flex-shrink-0 shadow-xs">
@@ -69,10 +69,10 @@ export default function CallsView({ user, onStartCall, onOpenMeetAndMoM }) {
               </div>
               <div className="min-w-0">
                 <h4 className="text-[14px] font-bold text-[#111b21] dark:text-white leading-tight">
-                  Start / Schedule Google Meet & AI MoM
+                  Start / Schedule Google Meet
                 </h4>
                 <p className="text-[11.5px] text-[#667781] dark:text-[#8696a0]">
-                  Instant meeting link & automated Minutes of Meeting
+                  Instant meeting link & automated In-person AI notes
                 </p>
               </div>
             </div>
@@ -100,7 +100,7 @@ export default function CallsView({ user, onStartCall, onOpenMeetAndMoM }) {
                 className="flex-1 py-2 px-3 rounded-xl bg-[#0055ff] hover:bg-[#0044cc] text-white text-[12px] font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span>Meet & AI MoM</span>
+                <span>Google Meet</span>
               </button>
             </div>
             {meetNotice && (

@@ -28,7 +28,9 @@ import {
   File as DraftIcon,
   ChevronLeft,
   ChevronRight,
-  Forward
+  Forward,
+  Settings,
+  HelpCircle,
 } from 'lucide-react';
 import { requestAI } from '../lib/aiClient';
 import {
@@ -47,6 +49,8 @@ import {
   buildSandboxedEmailDocument,
 } from '../utils/gmailParser';
 import GmailComposeWindow from './GmailComposeWindow';
+import GoogleMeetWorkspace from './GoogleMeetWorkspace';
+import MeetSettingsModal, { readMeetSettings } from './MeetSettingsModal';
 import { supabase } from '../lib/supabase';
 
 const GMAIL_READ_STORAGE_KEY = 'nexo_gmail_read_ids';
@@ -146,6 +150,18 @@ function GmailEmblemIcon() {
   );
 }
 
+function MeetEmblemIcon() {
+  return (
+    <svg width="28" height="22" viewBox="0 0 28 22" aria-hidden="true" className="flex-shrink-0">
+      <path fill="#00832D" d="M16.5 6.35v9.3l4.65 3.6c.77.6 1.85.05 1.85-.92V3.67c0-.97-1.08-1.52-1.85-.92L16.5 6.35Z" />
+      <path fill="#0066DA" d="M0 16.05v2.45C0 19.88 1.12 21 2.5 21H5v-4.95H0Z" />
+      <path fill="#E94235" d="M5 1 0 6v3h5V1Z" />
+      <path fill="#FFBA00" d="M0 6h5v10.05H0V6Z" />
+      <path fill="#00AC47" d="M16.5 3.5c0-1.38-1.12-2.5-2.5-2.5H5v5h6.5v10H5v5h9c1.38 0 2.5-1.12 2.5-2.5V3.5Z" />
+    </svg>
+  );
+}
+
 function GoogleGIcon() {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" className="flex-shrink-0">
@@ -216,6 +232,7 @@ export default function WorkspaceHubView({
   onSendMessageToChat,
   onSaveToVault,
   onShowToast,
+  onStartCall,
   initialTab = 'gmail',
 }) {
   const [activeTab, setActiveTab] = useState(initialTab); // 'gmail' | 'meet'
@@ -223,6 +240,42 @@ export default function WorkspaceHubView({
   useEffect(() => {
     if (initialTab) setActiveTab(initialTab);
   }, [initialTab]);
+
+  // Google Meet Settings, History, Help & Supabase Users State
+  const [meetSettingsOpen, setMeetSettingsOpen] = useState(false);
+  const [showMeetHelp, setShowMeetHelp] = useState(false);
+  const [meetSettings, setMeetSettings] = useState(() => readMeetSettings());
+  const [meetCallHistory, setMeetCallHistory] = useState(() => {
+    try {
+      const saved = localStorage.getItem('nexo_meet_call_history_v1');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [registeredUsers, setRegisteredUsers] = useState([]);
+
+  useEffect(() => {
+    if (activeTab !== 'meet' || registeredUsers.length > 0) return;
+    supabase
+      .from('users')
+      .select('id, full_name, username, avatar_url, email')
+      .limit(100)
+      .then(({ data }) => {
+        if (Array.isArray(data)) setRegisteredUsers(data);
+      })
+      .catch(() => {});
+  }, [activeTab, registeredUsers.length]);
+
+  const handleAddMeetCallHistory = (entry) => {
+    setMeetCallHistory((prev) => {
+      const next = [entry, ...prev].slice(0, 50);
+      try {
+        localStorage.setItem('nexo_meet_call_history_v1', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
 
   // Shared Google Identity Services Auth State (gmail, calendar, contacts, slides, sheets, youtube)
   const {
@@ -905,12 +958,12 @@ export default function WorkspaceHubView({
 
   return (
     <div
-      id={activeTab === 'gmail' ? 'nexo-gmail-workspace' : undefined}
+      id={activeTab === 'gmail' ? 'nexo-gmail-workspace' : 'nexo-meet-workspace'}
       className="flex-1 h-full flex flex-col bg-[#F6F8FC] dark:bg-[#0b141a] overflow-hidden"
     >
-      {/* Top Bar: Material 3 Gmail Header when activeTab === 'gmail', or Workspace Meet Header */}
+      {/* Top Bar: Material 3 Gmail Header when activeTab === 'gmail', or Authentic Google Meet Header */}
       <div className="min-h-[64px] px-4 sm:px-5 py-2 bg-[#F6F8FC] dark:bg-[#111b21] border-b border-[#E0E0E0]/80 dark:border-[#222e35] flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
-        {/* Left Column: Gmail Emblem / Workspace Title + Mode Switcher */}
+        {/* Left Column: Gmail Emblem / Google Meet Emblem + Mode Switcher */}
         <div className="flex items-center gap-3.5 min-w-0">
           {activeTab === 'gmail' ? (
             <div className="flex items-center gap-2.5 pr-1">
@@ -920,10 +973,11 @@ export default function WorkspaceHubView({
               </span>
             </div>
           ) : (
-            <div className="min-w-0">
-              <h2 className="text-[17px] font-bold text-[#111b21] dark:text-white truncate">
-                Google Workspace Hub
-              </h2>
+            <div className="flex items-center gap-2.5 pr-1 min-w-0">
+              <MeetEmblemIcon />
+              <span className="text-[22px] font-normal tracking-tight text-[#444746] dark:text-white truncate">
+                Google Meet
+              </span>
             </div>
           )}
 
@@ -945,12 +999,12 @@ export default function WorkspaceHubView({
               onClick={() => setActiveTab('meet')}
               className={`px-3 py-1 rounded-full text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer transition-all ${
                 activeTab === 'meet'
-                  ? 'bg-[#0B57D0] text-white shadow-xs'
+                  ? 'bg-[#C2E7FF] text-[#001D35] shadow-xs'
                   : 'text-[#444746] dark:text-[#8696a0]'
               }`}
             >
               <Video className="w-3.5 h-3.5" />
-              <span>Meet & MoM</span>
+              <span>Google Meet</span>
             </button>
           </div>
         </div>
@@ -989,8 +1043,49 @@ export default function WorkspaceHubView({
           </form>
         )}
 
-        {/* Right Column: Pagination + Connected Google Account Pill */}
+        {/* Right Column: Pagination / Meet Utility Icons + Connected Google Account Pill */}
         <div className="flex items-center gap-2 ml-auto">
+          {activeTab === 'meet' && (
+            <div className="relative flex items-center gap-1 mr-1">
+              <button
+                type="button"
+                onClick={() => setShowMeetHelp((prev) => !prev)}
+                className="w-9 h-9 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#444746] dark:text-[#aebac1] flex items-center justify-center cursor-pointer transition-colors"
+                title="Meet Help & Shortcuts"
+                aria-label="Help"
+              >
+                <HelpCircle className="w-5 h-5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setMeetSettingsOpen(true)}
+                className="w-9 h-9 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#444746] dark:text-[#aebac1] flex items-center justify-center cursor-pointer transition-colors"
+                title="Google Meet Settings"
+                aria-label="Settings"
+              >
+                <Settings className="w-5 h-5" />
+              </button>
+
+              {showMeetHelp && (
+                <div className="absolute right-0 top-11 z-50 w-72 rounded-2xl bg-white dark:bg-[#202c33] shadow-xl border border-[#DADCE0] dark:border-white/15 p-4 text-[12.5px] text-[#444746] dark:text-[#c4c7c5] space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-[#1F1F1F] dark:text-white">Google Meet Guide</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowMeetHelp(false)}
+                      className="text-[#444746] hover:text-[#1F1F1F]"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <p>• Enter a code like <code className="px-1 py-0.5 rounded bg-[#F1F3F4]">abc-defg-hij</code> or full Meet URL to join.</p>
+                  <p>• Click <strong>New</strong> for instant rooms, shareable links, or Google Calendar scheduling.</p>
+                  <p>• Use <strong>In-person notes</strong> for live dictation &amp; Gemini MoM export to Docs/Slides.</p>
+                </div>
+              )}
+            </div>
+          )}
+
           {activeTab === 'gmail' && (
             <div className="hidden lg:flex items-center gap-1 text-[12px] text-[#444746] dark:text-[#8696a0] mr-1 font-numeric">
               <span>
@@ -1021,15 +1116,17 @@ export default function WorkspaceHubView({
 
           {isSignedIn ? (
             <div className="relative flex items-center gap-1.5" ref={accountMenuRef}>
-              <button
-                type="button"
-                onClick={() => fetchLiveGmailInbox(googleToken, activeGmailFolder, emailSearch)}
-                disabled={syncingInbox}
-                className="p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#444746] dark:text-[#aebac1] cursor-pointer"
-                title="Refresh Gmail"
-              >
-                <RefreshCw className={`w-4 h-4 ${syncingInbox ? 'animate-spin' : ''}`} />
-              </button>
+              {activeTab === 'gmail' && (
+                <button
+                  type="button"
+                  onClick={() => fetchLiveGmailInbox(googleToken, activeGmailFolder, emailSearch)}
+                  disabled={syncingInbox}
+                  className="p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#444746] dark:text-[#aebac1] cursor-pointer"
+                  title="Refresh Gmail"
+                >
+                  <RefreshCw className={`w-4 h-4 ${syncingInbox ? 'animate-spin' : ''}`} />
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1449,320 +1546,51 @@ export default function WorkspaceHubView({
           </div>
         </div>
       ) : (
-        /* Dedicated Google Meet Scheduler + Instant Meet + AI MoM Generator */
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 pb-24 md:pb-6">
-          <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5">
-            {/* Left: Meeting Scheduler & Google Meet Schedule */}
-            <div className="lg:col-span-6 space-y-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-[15.5px] font-bold text-[#111b21] dark:text-white flex items-center gap-2">
-                  <Calendar className="w-4.5 h-4.5 text-[#0055ff]" />
-                  <span>Google Meet Scheduler</span>
-                </h3>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleInstantMeetWorkspace}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[12px] font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
-                  >
-                    <Video className="w-3.5 h-3.5" />
-                    <span>Create Instant Meet</span>
-                  </button>
-                  <select
-                    value={targetChatId}
-                    onChange={(e) => setTargetChatId(e.target.value)}
-                    className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#202c33] text-[12px] font-semibold text-[#111b21] dark:text-white border border-black/10 dark:border-white/10 max-w-[155px]"
-                  >
-                    {chats.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        To: {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Schedule New Google Meet Form */}
-              <form
-                onSubmit={handleCreateScheduleMeet}
-                className="p-4 rounded-2xl bg-white dark:bg-[#111b21] border border-black/5 dark:border-white/10 shadow-sm space-y-2.5"
-              >
-                <span className="text-[11.5px] font-bold uppercase tracking-wider text-[#667781] dark:text-[#8696a0] block">
-                  Schedule / Create Google Meet
-                </span>
-                <input
-                  type="text"
-                  required
-                  value={newMeetTitle}
-                  onChange={(e) => setNewMeetTitle(e.target.value)}
-                  placeholder="Meeting title (e.g. Resume & Graph Mock Round)"
-                  className="w-full px-3 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[13px] text-[#111b21] dark:text-white focus:outline-none focus:ring-1 focus:ring-[#0055ff]"
-                />
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <div className="flex flex-col gap-1">
-                    <label className="text-[10.5px] font-semibold text-[#667781] dark:text-[#8696a0] px-1">
-                      Date
-                    </label>
-                    <input
-                      type="date"
-                      required
-                      aria-label="Meeting date"
-                      value={newMeetDate}
-                      onChange={(e) => setNewMeetDate(e.target.value)}
-                      className="w-full px-2.5 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[12.5px] text-[#111b21] dark:text-white focus:outline-none focus:ring-1 focus:ring-[#0055ff] font-numeric"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <label className="text-[10.5px] font-semibold text-[#667781] dark:text-[#8696a0] px-1">
-                      Start Time
-                    </label>
-                    <input
-                      type="time"
-                      required
-                      aria-label="Start time"
-                      value={newMeetTime}
-                      onChange={(e) => setNewMeetTime(e.target.value)}
-                      className="w-full px-2.5 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[12.5px] text-[#111b21] dark:text-white focus:outline-none focus:ring-1 focus:ring-[#0055ff] font-numeric"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <label className="text-[10.5px] font-semibold text-[#667781] dark:text-[#8696a0] px-1">
-                      Duration
-                    </label>
-                    <select
-                      aria-label="Duration"
-                      value={newMeetDuration}
-                      onChange={(e) => setNewMeetDuration(e.target.value)}
-                      className="w-full px-2.5 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[12.5px] text-[#111b21] dark:text-white focus:outline-none focus:ring-1 focus:ring-[#0055ff]"
-                    >
-                      <option value="30">30 mins</option>
-                      <option value="45">45 mins</option>
-                      <option value="60">1 hour</option>
-                      <option value="120">2 hours</option>
-                    </select>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 pt-0.5">
-                  <select
-                    value={newMeetType}
-                    onChange={(e) => setNewMeetType(e.target.value)}
-                    className="flex-1 px-2.5 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[12.5px] text-[#111b21] dark:text-white"
-                  >
-                    <option value="Mock Interview">Mock Interview</option>
-                    <option value="Pre-Placement Talk">Pre-Placement Talk</option>
-                    <option value="Group Study">Group Study</option>
-                  </select>
-                  <button
-                    type="submit"
-                    disabled={schedulingMeet}
-                    className="px-4 py-2 rounded-xl bg-[#00a884] hover:bg-[#008f6f] disabled:opacity-60 text-white text-[12.5px] font-bold cursor-pointer flex items-center gap-1.5"
-                  >
-                    {schedulingMeet ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Calendar className="w-3.5 h-3.5" />}
-                    <span>{schedulingMeet ? 'Creating...' : 'Create'}</span>
-                  </button>
-                </div>
-              </form>
-
-              {activeMeeting ? (
-                <div
-                  key={activeMeeting.id}
-                  className="p-4 rounded-2xl bg-white dark:bg-[#111b21] border border-[#e9edef] dark:border-[#222e35] shadow-sm space-y-2.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="px-2.5 py-0.5 rounded-full bg-[#00a884]/15 text-[#00a884] text-[11px] font-bold">
-                      {activeMeeting.type}
-                    </span>
-                    <span className="font-numeric text-[12px] font-medium text-[#667781] dark:text-[#8696a0]">
-                      {activeMeeting.time}
-                    </span>
-                  </div>
-
-                  <h4 className="text-[15px] font-bold text-[#111b21] dark:text-[#e9edef] select-text cursor-text">
-                    {activeMeeting.title}
-                  </h4>
-                  <p className="text-[12.5px] text-[#667781] dark:text-[#8696a0] select-text cursor-text">
-                    With <strong className="text-[#111b21] dark:text-[#e9edef]">{activeMeeting.targetChatName || 'Study Peer'}</strong> • {activeMeeting.host}
-                  </p>
-
-                  {/* Visible Google Meet URL + Copy Link button */}
-                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] border border-[#e9edef] dark:border-[#222e35]">
-                    <span className="text-[12px] font-mono text-[#00a884] truncate select-text cursor-text">
-                      {sanitizeMeetUrl(activeMeeting.meetUrl)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const cleanUrl = sanitizeMeetUrl(activeMeeting.meetUrl);
-                        navigator.clipboard?.writeText(cleanUrl);
-                        setCopiedMeetUrl(true);
-                        setTimeout(() => setCopiedMeetUrl(false), 2000);
-                        onShowToast?.('Meet link copied to clipboard!');
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#111b21] border border-[#e9edef] dark:border-[#222e35] text-[11.5px] font-semibold text-[#111b21] dark:text-[#e9edef] hover:text-[#00a884] flex items-center gap-1 flex-shrink-0 cursor-pointer"
-                    >
-                      {copiedMeetUrl ? <Check className="w-3.5 h-3.5 text-[#00a884]" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copiedMeetUrl ? 'Copied' : 'Copy Link'}</span>
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const cleanUrl = sanitizeMeetUrl(activeMeeting.meetUrl);
-                        if (cleanUrl === 'https://meet.google.com/') {
-                          if (!googleToken) {
-                            onShowToast?.('Please click "Continue with Google" first to generate a Meet room.');
-                            return;
-                          }
-                          try {
-                            const { meetingUri } = await createGoogleMeetSpace({ accessToken: googleToken });
-                            await persistActiveMeeting({ ...activeMeeting, meetUrl: meetingUri });
-                            window.open(meetingUri, '_blank', 'noopener,noreferrer');
-                          } catch (err) {
-                            onShowToast?.(`${err?.message || 'Meet error'} — Please click "Continue with Google" again.`);
-                          }
-                          return;
-                        }
-                        window.open(cleanUrl, '_blank', 'noopener,noreferrer');
-                      }}
-                      className="px-3.5 py-1.5 rounded-xl bg-[#00a884] hover:bg-[#008f6f] text-white text-[12.5px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>Join Google Meet</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleOpenOrSyncCalendar}
-                      disabled={syncingCalendar}
-                      className="px-3.5 py-1.5 rounded-xl bg-[#0055ff]/10 hover:bg-[#0055ff]/20 text-[#0055ff] dark:text-[#60a5fa] text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                    >
-                      {syncingCalendar ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Calendar className="w-3.5 h-3.5" />}
-                      <span>{activeMeeting.calendarHtmlLink ? 'View in Calendar' : 'Add to Google Calendar'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSendMessageToChat?.(activeMeeting.targetChatId || targetChatId, {
-                          text: `📹 **Google Meet Invite: ${activeMeeting.title}**\n🕒 ${activeMeeting.time}\n🔗 Join Link: ${activeMeeting.meetUrl}`,
-                        });
-                        onShowToast?.('Meet link shared in chat!');
-                      }}
-                      className="px-3.5 py-1.5 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] hover:bg-slate-200 dark:hover:bg-[#2a3942] text-[#111b21] dark:text-white text-[12.5px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Share2 className="w-3.5 h-3.5 text-[#00a884]" />
-                      <span>Share Meet Link in Chat</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        persistActiveMeeting(null);
-                        onShowToast?.('Scheduled meeting cleared.');
-                      }}
-                      className="ml-auto px-3 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-[12px] font-semibold cursor-pointer"
-                    >
-                      Clear / Cancel
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="p-5 rounded-2xl bg-white dark:bg-[#111b21] border border-dashed border-[#e9edef] dark:border-[#222e35] text-center text-[13px] text-[#667781] dark:text-[#8696a0]">
-                  No active meeting scheduled. Fill the form above to schedule a Google Meet — it will stay saved across tabs and reloads.
-                </div>
-              )}
-            </div>
-
-            {/* Right: AI Minutes of Meeting (MoM) Generator */}
-            <div className="lg:col-span-6">
-              <div className="p-5 rounded-2xl bg-white dark:bg-[#111b21] border border-[#e9edef] dark:border-[#222e35] space-y-4">
-                <div className="flex items-center gap-2.5">
-                  <div className="p-2 rounded-xl bg-[#00a884]/15 text-[#00a884]">
-                    <FileText className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h3 className="text-[16px] font-bold text-[#111b21] dark:text-[#e9edef]">
-                      AI Minutes of Meeting (MoM) Generator
-                    </h3>
-                    <p className="text-[12px] text-[#667781] dark:text-[#8696a0]">
-                      Generates Title, Date, Attendees, Discussion Points, Decisions & Deadlines
-                    </p>
-                  </div>
-                </div>
-
-                <textarea
-                  rows={5}
-                  value={momInput}
-                  onChange={(e) => setMomInput(e.target.value)}
-                  placeholder="Paste meeting discussion notes or call transcript..."
-                  className="w-full p-3 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[13.5px] text-[#111b21] dark:text-[#e9edef] border border-[#e9edef] dark:border-[#222e35] focus:border-[#00a884] focus:outline-none select-text cursor-text"
-                />
-
-                <button
-                  type="button"
-                  onClick={handleGenerateMoM}
-                  disabled={generatingMom || !momInput.trim()}
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#00a884] hover:bg-[#008f6f] text-white text-[13.5px] font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                >
-                  {generatingMom ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                  <span>Generate Structured MoM</span>
-                </button>
-
-                {momOutput && (
-                  <div className="p-4 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] border border-[#e9edef] dark:border-[#222e35] space-y-3 animate-fadeIn">
-                    <div className="text-[13.5px] text-[#111b21] dark:text-[#e9edef] whitespace-pre-wrap leading-relaxed max-h-72 overflow-y-auto select-text cursor-text">
-                      {momOutput}
-                    </div>
-                    <div className="flex flex-wrap gap-2 pt-2 border-t border-black/5 dark:border-white/10">
-                      <button
-                        type="button"
-                        onClick={handlePostMoMToChat}
-                        className="px-3.5 py-1.5 rounded-xl bg-[#00a884] text-white text-[12.5px] font-bold flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                        <span>Post MoM to Group Chat</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleExportMoMToSlides}
-                        disabled={exportingSlides}
-                        className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white text-[12.5px] font-bold flex items-center gap-1.5 cursor-pointer"
-                      >
-                        {exportingSlides ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Presentation className="w-3.5 h-3.5" />}
-                        <span>Export to Google Slides</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSaveToVault?.(momOutput, '#Important');
-                          onShowToast?.('MoM saved!');
-                        }}
-                        className="px-3.5 py-1.5 rounded-xl bg-white dark:bg-[#111b21] text-[#0055ff] dark:text-sky-400 text-[12.5px] font-semibold flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Save MoM Note</span>
-                      </button>
-                    </div>
-                    {exportedSlidesUrl && (
-                      <a
-                        href={exportedSlidesUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 text-[12px] font-bold text-amber-600 dark:text-amber-400 hover:underline pt-1"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                        <span>Open Exported Google Slides Deck</span>
-                      </a>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
+        /* Authentic Google Meet Material 3 Workspace (Meetings + Calls + In-person notes MoM) */
+        <GoogleMeetWorkspace
+          chats={chats}
+          currentUser={user}
+          googleAuth={{
+            isConnected: isSignedIn,
+            accessToken: googleToken,
+            userProfile: googleUser,
+            connect: handleContinueWithGoogle,
+          }}
+          registeredUsers={registeredUsers}
+          momSettings={meetSettings}
+          callHistory={meetCallHistory}
+          onAddCallHistory={handleAddMeetCallHistory}
+          onPostMessageToChat={(chatId, text) => onSendMessageToChat?.(chatId, { text })}
+          onAddNote={({ content, tag }) => onSaveToVault?.(content, tag || '#Important')}
+          onStartCall={onStartCall}
+          onShowToast={onShowToast}
+        />
       )}
+
+      {/* 5-Section Google Meet Settings Dialog */}
+      <MeetSettingsModal
+        isOpen={meetSettingsOpen}
+        onClose={() => setMeetSettingsOpen(false)}
+        callHistory={meetCallHistory}
+        onDeleteHistory={() => {
+          localStorage.removeItem('nexo_meet_call_history_v1');
+          setMeetCallHistory([]);
+          onShowToast?.('Google Meet history cleared.');
+        }}
+        onExportHistory={() => {
+          const blob = new Blob([JSON.stringify(meetCallHistory, null, 2)], {
+            type: 'application/json',
+          });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `nexo-meet-history-${new Date().toISOString().slice(0, 10)}.json`;
+          a.click();
+          URL.revokeObjectURL(url);
+        }}
+        onSettingsChanged={(next) => setMeetSettings(next)}
+        onShowToast={onShowToast}
+      />
 
       {/* Authentic Docked Google Gmail "New Message" Compose Window */}
       <GmailComposeWindow

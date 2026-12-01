@@ -327,10 +327,10 @@ export default function StatusView({
                 </div>
                 <div>
                   <h4 className="text-[13.5px] font-bold text-[#111b21] dark:text-white">
-                    Workspace • Gmail, Google Meet & AI MoM
+                    Workspace • Gmail & Google Meet
                   </h4>
                   <p className="text-[11.5px] text-[#667781] dark:text-[#8696a0]">
-                    Placement inbox, Instant Meet & MoM generator
+                    Placement inbox, Google Meet & AI notes
                   </p>
                 </div>
               </div>

@@ -32,7 +32,11 @@ html.dark {
   #nexo-gmail-workspace,
   #nexo-gmail-workspace *,
   #nexo-gmail-compose,
-  #nexo-gmail-compose * {
+  #nexo-gmail-compose *,
+  #nexo-meet-workspace,
+  #nexo-meet-workspace *,
+  #nexo-meet-settings,
+  #nexo-meet-settings * {
     font-family: 'Google Sans', 'Plus Jakarta Sans', 'Roboto', Arial, sans-serif;
   }
 

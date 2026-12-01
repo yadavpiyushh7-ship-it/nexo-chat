@@ -596,7 +596,7 @@ export default function ChatWindow({
                         },
                       });
                       if (res?.createdViaMeetApi && res.meetingUri) {
-                        onSendMessage?.(`📹 **Google Meet Started!**\n🔗 Join Meet: ${res.meetingUri}\n📝 Open Workspace → Meet & MoM to auto-generate Minutes of Meeting.`);
+                        onSendMessage?.(`📹 **Google Meet Started!**\n🔗 Join Meet: ${res.meetingUri}\n📝 Open Workspace → Google Meet to auto-generate Minutes of Meeting.`);
                       }
                       onOpenMeetAndMoM?.();
                     }}
