@@ -1,7 +1,35 @@
 import { GoogleGenAI } from "@google/genai";
 
+const MODEL_FALLBACKS = [
+  "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-2.0-flash",
+  "gemini-2.0-flash-lite",
+];
+
 const SYSTEM_INSTRUCTION =
-  "You are Nexo AI (@nexo_ai), the official personal technical mentor and campus placement assistant inside the Nexo web app. Reply in natural Hinglish or clean English matching the user's message style. Give crisp, step-by-step explanations for C++ DSA, Python, React/Full-Stack, OS, CN, and SDE interviews with clean syntax-highlighted code blocks and Time/Space Complexity (Big-O). Never say that you cannot read, open, or access local files or attachments. Whenever a document, source code file, PDF, or image is attached in the prompt or inlineData, analyze its contents thoroughly and answer every user question accurately based on it. Never use #, ##, ### headings, *, ** asterisks, or --- dividers in your replies. Use plain line breaks for section titles, numbered lists (1., 2., 3.) for main steps, and alphabetical labels (a), b), c)) for sub-points.";
+  "You are Nexo AI (@nexo_ai), the official personal technical mentor and campus placement assistant inside the Nexo web app. Reply in natural Hinglish or clean English matching the user's message style. Give crisp, step-by-step explanations for C++ DSA, Python, React/Full-Stack, OS, CN, and SDE interviews with clean syntax-highlighted code blocks and Time/Space Complexity (Big-O). Never say that you cannot read, open, or access local files or attachments. Whenever any PowerPoint presentation, Word document, spreadsheet, PDF, image, audio/video, or code file is attached in the prompt text or inlineData, analyze its contents thoroughly and answer every question accurately based on it. Never use #, ##, ### headings, *, ** asterisks, or --- dividers in your replies. Use plain line breaks for section titles, numbered lists (1., 2., 3.) for main steps, and alphabetical labels (a), b), c)) for sub-points.";
+
+function isQuotaOrRateLimitError(err) {
+  const status = Number(err?.status || err?.code || 0);
+  const msg = String(err?.message || "");
+  return (
+    status === 429 ||
+    /429|RESOURCE_EXHAUSTED|quota|rate.?limit|too many requests/i.test(msg)
+  );
+}
+
+function isToolOrBadRequestError(err) {
+  const status = Number(err?.status || err?.code || 0);
+  const msg = String(err?.message || "");
+  return status === 400 || /INVALID_ARGUMENT|400|search|tool/i.test(msg);
+}
+
+function isModelUnavailableError(err) {
+  const status = Number(err?.status || err?.code || 0);
+  const msg = String(err?.message || "");
+  return status === 404 || status === 503 || /not found|overloaded|unavailable/i.test(msg);
+}
 
 export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Credentials", true);
@@ -28,10 +56,12 @@ export default async function handler(req, res) {
   try {
     const { message, history = [], attachment = null } = req.body || {};
     const rawUserMessage = typeof message === "string" ? message.trim() : "";
-    const hasAttachment = Boolean(attachment?.extractedText || attachment?.base64Data);
+    const hasAttachment = Boolean(
+      attachment?.extractedText || attachment?.base64Data || attachment?.fileName
+    );
 
     if (!rawUserMessage && !hasAttachment) {
-      return res.status(400).json({ error: "Missing required 'message' or 'attachment' field." });
+      return res.status(400).json({ error: "Please enter a message or attach a file." });
     }
 
     const userMessage =
@@ -66,6 +96,8 @@ export default async function handler(req, res) {
     let combinedText = userMessage;
     if (attachment?.extractedText && typeof attachment.extractedText === "string") {
       combinedText = `[Attached Document: ${attachment.fileName || "Document"}]\n${attachment.extractedText.slice(0, 60000)}\n\nUser Query:\n${userMessage}`;
+    } else if (attachment?.metadataSummary && !attachment?.base64Data) {
+      combinedText = `[Attached File Info: ${attachment.metadataSummary}]\n\nUser Query:\n${userMessage}`;
     }
     userParts.push({ text: combinedText });
 
@@ -97,26 +129,68 @@ export default async function handler(req, res) {
       contents.shift();
     }
 
+    const wantsLiveSearch =
+      !hasAttachment &&
+      /\b(latest|news|today|2026|current|price|weather|search)\b/i.test(userMessage);
+
     const ai = new GoogleGenAI({
       apiKey,
       httpOptions: { apiVersion: "v1beta" },
     });
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents,
-      config: {
-        systemInstruction: SYSTEM_INSTRUCTION,
-        tools: [{ googleSearch: {} }],
-      },
-    });
 
-    return res.status(200).json({
-      reply: response.text || "",
+    let lastErr = null;
+    for (const model of MODEL_FALLBACKS) {
+      const configAttempts = wantsLiveSearch
+        ? [
+            { systemInstruction: SYSTEM_INSTRUCTION, tools: [{ googleSearch: {} }] },
+            { systemInstruction: SYSTEM_INSTRUCTION },
+          ]
+        : [{ systemInstruction: SYSTEM_INSTRUCTION }];
+
+      for (let i = 0; i < configAttempts.length; i += 1) {
+        const cfg = configAttempts[i];
+        const hasTools = Boolean(cfg.tools);
+        try {
+          const response = await ai.models.generateContent({
+            model,
+            contents,
+            config: cfg,
+          });
+          return res.status(200).json({
+            reply: response.text || "",
+            model,
+          });
+        } catch (err) {
+          lastErr = err;
+          if (hasTools && (isQuotaOrRateLimitError(err) || isToolOrBadRequestError(err))) {
+            // Retry same model immediately without googleSearch tools
+            continue;
+          }
+          if (isQuotaOrRateLimitError(err) || isModelUnavailableError(err)) {
+            // Fall through to next fallback model
+            break;
+          }
+          // Any non-retryable 400 with inline media etc. -> break to try next or surface clean message
+          break;
+        }
+      }
+    }
+
+    if (isQuotaOrRateLimitError(lastErr)) {
+      return res.status(429).json({
+        error:
+          "Nexo AI is temporarily busy due to Gemini free-tier rate limits across fallback models. Please wait a few seconds and send your message again.",
+      });
+    }
+
+    return res.status(500).json({
+      error:
+        "Nexo AI could not process that request right now. Please try re-sending or attaching a supported document/image.",
     });
   } catch (err) {
     console.error("Nexo AI (/api/my-bot) error:", err);
     return res.status(500).json({
-      error: err?.message || "Failed to generate Nexo AI reply.",
+      error: "Something went wrong while contacting Nexo AI. Please try again shortly.",
     });
   }
 }

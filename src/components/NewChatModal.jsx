@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X, AtSign, UserPlus, Loader2, Link2, Copy, Check, ShieldCheck, RefreshCw, Mail, Users } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import AvatarIcon from './AvatarIcon';
-import { NexoAiAvatarIcon } from './WhatsAppIcons';
+import { NexoAiAvatar } from './WhatsAppIcons';
 import { DEFAULT_DIRECTORY_PEERS } from '../mockData';
 import { useLanguage } from '../contexts/LanguageContext';
 import { useGoogleAuth, fetchGoogleContacts, clearGoogleAuthSession } from '../lib/googleApis';
@@ -451,7 +451,7 @@ export default function NewChatModal({ isOpen, onClose, onStartChat, onOpenNewGr
                 className="flex items-center gap-3 p-2.5 rounded-xl hover:bg-[#f0f2f5] dark:hover:bg-[#111b21] cursor-pointer transition-colors group"
               >
                 {item.id === 'bot_nexo_ai' || item.username === '@nexo_ai' ? (
-                  <NexoAiAvatarIcon className="w-9 h-9 flex-shrink-0" />
+                  <NexoAiAvatar className="w-9 h-9 flex-shrink-0" />
                 ) : (
                   <AvatarIcon size="sm" name={item.full_name} />
                 )}

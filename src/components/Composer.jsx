@@ -694,7 +694,7 @@ export default function Composer({
       />
       <input
         type="file"
-        accept="image/*,.pdf,.docx,.doc,.txt,.xlsx,.pptx,.csv,.mp3,.wav,.ogg,.mp4,.webm,.zip,*/*"
+        accept="*/*"
         multiple
         ref={docInputRef}
         onChange={handleDocumentChange}

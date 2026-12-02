@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { User, Users } from 'lucide-react';
-import { NexoAiAvatarIcon } from './WhatsAppIcons';
+import { NexoAiAvatar } from './WhatsAppIcons';
 
 const SIZE_MAP = {
   xs: { box: 'w-7 h-7', icon: 'w-4 h-4' },
@@ -56,7 +56,7 @@ export default function AvatarIcon({
   return (
     <div className={`relative flex-shrink-0 inline-flex items-center justify-center select-none ${className}`}>
       {showAiBadge ? (
-        <NexoAiAvatarIcon className={sizeConfig.box} />
+        <NexoAiAvatar className={sizeConfig.box} />
       ) : avatar && !imgFailed ? (
         <img
           src={avatar}

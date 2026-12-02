@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import mammoth from 'mammoth/mammoth.browser';
+import { extractNexoAiAttachment } from './utils/nexoAiFileExtractor';
 import NavigationRail from './components/NavigationRail';
 import MobileNavBar from './components/MobileNavBar';
 import Sidebar from './components/Sidebar';
@@ -3296,7 +3296,7 @@ export default function App() {
       }
     }
 
-    if (targetChatId === 'bot_nexo_ai' && (cleanText.trim() || image || attachment || rawFile)) {
+    if (targetChatId === 'bot_nexo_ai' && (cleanText.trim() || image || attachment || audio_url || rawFile)) {
       const syncBotMsgToSupabase = (msgObj) => {
         const uid = userRef.current?.id;
         if (!isValidUUID(uid)) return;
@@ -3352,96 +3352,18 @@ export default function App() {
       (async () => {
         let replyText = '';
         try {
-          const dataUrlToBytes = (dataUrl) => {
-            const commaIdx = String(dataUrl || '').indexOf(',');
-            const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : String(dataUrl || '');
-            const bin = atob(b64);
-            const arr = new Uint8Array(bin.length);
-            for (let i = 0; i < bin.length; i += 1) arr[i] = bin.charCodeAt(i);
-            return { arr, b64 };
-          };
-
-          const TEXT_CODE_EXTS = new Set([
-            'txt', 'md', 'csv', 'json', 'cpp', 'c', 'h', 'hpp',
-            'py', 'js', 'jsx', 'ts', 'tsx', 'html', 'css', 'sql', 'java',
-          ]);
-          const INLINE_MIMES = new Set([
-            'application/pdf',
-            'image/png',
-            'image/jpeg',
-            'image/webp',
-          ]);
-
           let preparedAttachment = null;
-          const hasUploadedMedia = Boolean(rawFile || attachment || image);
+          const hasUploadedMedia = Boolean(rawFile || attachment || image || audio_url);
           if (hasUploadedMedia) {
-            const resolvedName = rawFile?.name || fileName || (image ? 'Uploaded_Image.jpg' : 'Uploaded_Document');
-            const extLower = (
-              (fileExt || (resolvedName.includes('.') ? resolvedName.split('.').pop() : ''))
-            ).toLowerCase();
-            const rawMime = (rawFile?.type || mimeType || '').toLowerCase();
-            const resolvedMime =
-              rawMime ||
-              (extLower === 'pdf'
-                ? 'application/pdf'
-                : extLower === 'png'
-                ? 'image/png'
-                : extLower === 'webp'
-                ? 'image/webp'
-                : image
-                ? 'image/jpeg'
-                : 'application/octet-stream');
-            const srcDataUrl = image || attachment || '';
-
-            if (extLower === 'docx' || resolvedMime.includes('wordprocessingml.document')) {
-              const arrayBuffer = rawFile
-                ? await rawFile.arrayBuffer()
-                : dataUrlToBytes(srcDataUrl).arr.buffer;
-              const { value } = await mammoth.extractRawText({ arrayBuffer });
-              preparedAttachment = {
-                fileName: resolvedName,
-                mimeType: resolvedMime,
-                extractedText: (value || '').trim(),
-              };
-            } else if (TEXT_CODE_EXTS.has(extLower) || resolvedMime.startsWith('text/')) {
-              let extractedText = '';
-              if (rawFile && typeof rawFile.text === 'function') {
-                extractedText = await rawFile.text();
-              } else if (srcDataUrl.startsWith('data:')) {
-                extractedText = new TextDecoder('utf-8').decode(dataUrlToBytes(srcDataUrl).arr);
-              }
-              preparedAttachment = {
-                fileName: resolvedName,
-                mimeType: resolvedMime || 'text/plain',
-                extractedText: (extractedText || '').trim(),
-              };
-            } else if (INLINE_MIMES.has(resolvedMime) || extLower === 'pdf' || Boolean(image)) {
-              const finalMime =
-                extLower === 'pdf'
-                  ? 'application/pdf'
-                  : resolvedMime === 'image/jpg'
-                  ? 'image/jpeg'
-                  : INLINE_MIMES.has(resolvedMime)
-                  ? resolvedMime
-                  : 'image/jpeg';
-              let base64Data = '';
-              if (srcDataUrl && srcDataUrl.includes('base64,')) {
-                base64Data = srcDataUrl.split('base64,')[1] || '';
-              } else if (rawFile) {
-                const buf = new Uint8Array(await rawFile.arrayBuffer());
-                let binStr = '';
-                for (let i = 0; i < buf.length; i += 1) binStr += String.fromCharCode(buf[i]);
-                base64Data = btoa(binStr);
-              }
-              if (base64Data) {
-                preparedAttachment = {
-                  fileName: resolvedName,
-                  mimeType: finalMime,
-                  base64Data,
-                };
-              }
-            }
-
+            preparedAttachment = await extractNexoAiAttachment({
+              rawFile,
+              attachment: attachment || audio_url || null,
+              image,
+              mimeType,
+              fileName,
+              fileExt,
+              fileSize,
+            });
             if (preparedAttachment) {
               nexoAiLastDocRef.current = preparedAttachment;
             }
@@ -3466,12 +3388,12 @@ export default function App() {
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
-            throw new Error(data?.error || `Server error (${res.status})`);
+            throw new Error(data?.error || `Nexo AI is temporarily busy (HTTP ${res.status}). Please try again.`);
           }
           replyText = (data?.reply || '').trim();
         } catch (err) {
           console.warn('Nexo AI (/api/my-bot) warning:', err);
-          replyText = `⚠️ Couldn't reach Nexo AI server right now (${err?.message || 'network/API key error'}). Make sure \`GEMINI_API_KEY\` is set in \`.env\` / Vercel Environment Variables and try again.`;
+          replyText = `⚠️ ${err?.message || 'Nexo AI could not respond right now. Please try again in a few seconds.'}`;
         }
 
         if (!replyText) {

@@ -42,7 +42,7 @@ import {
 } from 'lucide-react';
 import Composer from './Composer';
 import AvatarIcon from './AvatarIcon';
-import { NexoAiAvatarIcon } from './WhatsAppIcons';
+import { NexoAiAvatar } from './WhatsAppIcons';
 import InteractiveMapView from './InteractiveMapView';
 import CodeBlock, { parseMessageSegments, formatChatContent } from './CodeBlock';
 import AiToneModal from './AiToneModal';
@@ -1667,7 +1667,7 @@ export default function ChatWindow({
           <div className="flex justify-start pt-1 animate-fadeIn">
             <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl rounded-tl-xs bg-white dark:bg-[#202c33] text-[#111b21] dark:text-[#e9edef] shadow-bubble border border-black/5 dark:border-white/5 text-[13px]">
               {chat.id === 'bot_nexo_ai' ? (
-                <NexoAiAvatarIcon className="w-5 h-5 flex-shrink-0 animate-pulse" />
+                <NexoAiAvatar className="w-5 h-5 flex-shrink-0 animate-pulse" />
               ) : (
                 <Sparkles className="w-3.5 h-3.5 text-[#7C3AED] animate-pulse flex-shrink-0" />
               )}
