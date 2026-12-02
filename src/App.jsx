@@ -427,9 +427,9 @@ export default function App() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
-    const pairToken = params.get('pair') || params.get('link_token') || params.get('pair_session');
-    const hostHandleParam = params.get('host') || '';
-    const hostIdParam = params.get('host_id') || '';
+    const pairToken = params.get('pair') || params.get('sessionToken') || params.get('link_token') || params.get('pair_session');
+    const hostHandleParam = params.get('host') || params.get('username') || '';
+    const hostIdParam = params.get('host_id') || params.get('userId') || '';
     const connectParam = params.get('connect');
 
     if (pairToken) {
@@ -3612,6 +3612,13 @@ export default function App() {
           <div className="w-full md:w-[380px] lg:w-[410px] h-full flex-shrink-0">
             <SettingsDrawer
               user={user}
+              chats={chats}
+              trustedSenderIds={trustedSenderIds}
+              blockedSenderIds={blockedSenderIds}
+              activeTab={activeNavTab}
+              activeChatId={activeChatId}
+              activeChatName={activeChat?.name || ''}
+              draftText={draftText}
               onUpdateUser={handleUpdateUser}
               onClose={handleCloseSettings}
               onLogout={handleResetWorkspace}

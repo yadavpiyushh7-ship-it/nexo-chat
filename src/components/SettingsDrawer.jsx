@@ -40,14 +40,25 @@ import {
 } from 'lucide-react';
 import { generateQrDataUrl } from '../utils/qrGenerator';
 import AvatarIcon from './AvatarIcon';
+import ErrorBoundary from './ErrorBoundary';
 import { supabase } from '../lib/supabase';
 import { BUBBLE_ACCENTS, CHAT_WALLPAPERS } from '../lib/themeUtils';
 import { GLOBAL_LANGUAGES, INDIAN_LANGUAGES, useLanguage } from '../contexts/LanguageContext';
 
 const AvatarStudio = lazy(() => import('./AvatarStudio'));
+const ConnectedDevicesPanel = lazy(() =>
+  import('./ConnectedDevicesModal').then((m) => ({ default: m.ConnectedDevicesPanel }))
+);
 
 function SettingsDrawer({
   user,
+  chats = [],
+  trustedSenderIds = [],
+  blockedSenderIds = [],
+  activeTab = 'chats',
+  activeChatId = null,
+  activeChatName = '',
+  draftText = '',
   onUpdateUser,
   onClose,
   onLogout,
@@ -59,7 +70,7 @@ function SettingsDrawer({
   themeMode = 'system',
   onChangeThemeMode
 }) {
-  const [currentView, setCurrentView] = useState('main'); // 'main' or page id
+  const [activeSettingsSubView, setActiveSettingsSubView] = useState('main'); // 'main' or page id
   const [subView, setSubView] = useState(null); // for nested screens (e.g. 'security', 'privacy_about')
 
   const [mood, setMood] = useState(() => localStorage.getItem('nexo_user_mood') || user?.mood || 'Prepping DSA & System Design 💻');
@@ -82,7 +93,7 @@ function SettingsDrawer({
 
   // Lazy-compute QR Code ONLY when the user opens My QR Code
   const contactQrDataUrl = useMemo(() => {
-    if (currentView !== 'my_qr') return '';
+    if (activeSettingsSubView !== 'my_qr') return '';
     try {
       const origin = typeof window !== 'undefined' ? window.location.origin : 'https://nexo.chat';
       const qrTarget = `${origin}/?contact=${encodeURIComponent(userUsername)}`;
@@ -90,7 +101,7 @@ function SettingsDrawer({
     } catch {
       return '';
     }
-  }, [currentView, userUsername]);
+  }, [activeSettingsSubView, userUsername]);
 
   // Sync edits only when primitive profile fields actually change
   useEffect(() => {
@@ -149,7 +160,7 @@ function SettingsDrawer({
   const [cacheCleared, setCacheCleared] = useState(false);
 
   const storageStats = useMemo(() => {
-    if (currentView !== 'storage') {
+    if (activeSettingsSubView !== 'storage') {
       return { chatCache: '12.4 KB', mediaPhotos: '28.6 KB', totalUsed: '41.0 KB' };
     }
     if (cacheCleared) {
@@ -189,7 +200,7 @@ function SettingsDrawer({
     } catch {
       return { chatCache: '0 KB', mediaPhotos: '0 KB', totalUsed: '0 KB' };
     }
-  }, [currentView, cacheCleared]);
+  }, [activeSettingsSubView, cacheCleared]);
 
   const handleClearCache = () => {
     try {
@@ -366,7 +377,10 @@ function SettingsDrawer({
         icon: Laptop,
         badge: 'QR Sync',
         desc: 'QR pairing, Admin SDK Audit, Cloud APIs & Mobile Release',
-        action: onOpenConnectedDevices,
+        action: () => {
+          setActiveSettingsSubView('devices');
+          setSubView(null);
+        },
       },
       {
         id: 'appearance',
@@ -417,7 +431,7 @@ function SettingsDrawer({
         desc: 'FAQ, terms & contact support',
       },
     ],
-    [t, currentLanguageObj?.name, onOpenConnectedDevices]
+    [t, currentLanguageObj?.name]
   );
 
   const filteredItems = useMemo(() => {
@@ -489,7 +503,7 @@ function SettingsDrawer({
       {/* ============================================================== */}
       {/* 1. MAIN SETTINGS VIEW                                          */}
       {/* ============================================================== */}
-      {currentView === 'main' && (
+      {activeSettingsSubView === 'main' && (
         <div className="w-full h-full flex flex-col overflow-hidden">
           {/* Top Banner */}
           <div className="relative w-full h-36 whatsapp-doodle-light dark:whatsapp-doodle-dark flex-shrink-0 flex items-start justify-between p-4">
@@ -503,9 +517,12 @@ function SettingsDrawer({
 
             <div className="flex items-center gap-2">
               <button
-                onClick={() => setCurrentView('my_qr')}
+                onClick={() => {
+                  setActiveSettingsSubView('devices');
+                  setSubView(null);
+                }}
                 className="p-2 rounded-full bg-black/20 hover:bg-black/30 text-white backdrop-blur-md transition-colors cursor-pointer"
-                title="My Contact QR Code"
+                title="Connected Devices & QR Pairing"
               >
                 <QrCode className="w-5 h-5" />
               </button>
@@ -587,7 +604,7 @@ function SettingsDrawer({
                 <div
                   key={item.id}
                   onClick={item.action || (() => {
-                    setCurrentView(item.id);
+                    setActiveSettingsSubView(item.id);
                     setSubView(null);
                   })}
                   className="flex items-center justify-between px-3 py-2.5 rounded-xl hover:bg-[#F5F6F6] dark:hover:bg-[#202C33] cursor-pointer transition-colors group"
@@ -640,11 +657,47 @@ function SettingsDrawer({
       )}
 
       {/* ============================================================== */}
+      {/* 2A. CONNECTED DEVICES SUB-PAGE                                 */}
+      {/* ============================================================== */}
+      {activeSettingsSubView === 'devices' && (
+        <div className="w-full h-full flex flex-col">
+          {renderSubHeader('Connected Devices', () => setActiveSettingsSubView('main'))}
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+            <ErrorBoundary
+              compact
+              title="Connected Devices"
+              onReset={() => setActiveSettingsSubView('main')}
+            >
+              <Suspense
+                fallback={
+                  <div className="p-6 text-center text-[13px] text-[#667781] dark:text-[#8696a0]">
+                    Loading Connected Devices...
+                  </div>
+                }
+              >
+                <ConnectedDevicesPanel
+                  isActive={activeSettingsSubView === 'devices'}
+                  user={user}
+                  chats={chats}
+                  trustedSenderIds={trustedSenderIds}
+                  blockedSenderIds={blockedSenderIds}
+                  activeTab={activeTab}
+                  activeChatId={activeChatId}
+                  activeChatName={activeChatName}
+                  draftText={draftText}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================== */}
       {/* 2. MY CONTACT QR CODE SUB-PAGE                                 */}
       {/* ============================================================== */}
-      {currentView === 'my_qr' && (
+      {activeSettingsSubView === 'my_qr' && (
         <div className="w-full h-full flex flex-col">
-          {renderSubHeader('My QR Code', () => setCurrentView('main'))}
+          {renderSubHeader('My QR Code', () => setActiveSettingsSubView('main'))}
           <div className="flex-1 overflow-y-auto p-6 flex flex-col items-center justify-center text-center space-y-4">
             <div className="p-6 bg-white rounded-3xl shadow-xl border border-slate-200 dark:border-white/10 flex flex-col items-center max-w-xs">
               <div className="-mt-2 mb-2">
@@ -681,9 +734,9 @@ function SettingsDrawer({
       {/* ============================================================== */}
       {/* 3. ACCOUNT SUB-PAGE                                            */}
       {/* ============================================================== */}
-      {currentView === 'account' && !subView && (
+      {activeSettingsSubView === 'account' && !subView && (
         <div className="w-full h-full flex flex-col">
-          {renderSubHeader('Account', () => setCurrentView('main'))}
+          {renderSubHeader('Account', () => setActiveSettingsSubView('main'))}
           <div className="flex-1 overflow-y-auto p-2 space-y-1">
             <div
               onClick={() => setSubView('security')}
@@ -737,7 +790,7 @@ function SettingsDrawer({
       )}
 
       {/* 3.1 Security Notifications */}
-      {currentView === 'account' && subView === 'security' && (
+      {activeSettingsSubView === 'account' && subView === 'security' && (
         <div className="w-full h-full flex flex-col">
           {renderSubHeader('Security', () => setSubView(null))}
           <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
@@ -794,7 +847,7 @@ function SettingsDrawer({
       )}
 
       {/* 3.2 Request Info */}
-      {currentView === 'account' && subView === 'request_info' && (
+      {activeSettingsSubView === 'account' && subView === 'request_info' && (
         <div className="w-full h-full flex flex-col">
           {renderSubHeader('Request account info', () => setSubView(null))}
           <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
@@ -831,7 +884,7 @@ function SettingsDrawer({
       )}
 
       {/* 3.3 Delete Account */}
-      {currentView === 'account' && subView === 'delete_account' && (
+      {activeSettingsSubView === 'account' && subView === 'delete_account' && (
         <div className="w-full h-full flex flex-col">
           {renderSubHeader('Delete my account', () => setSubView(null))}
           <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
@@ -863,9 +916,9 @@ function SettingsDrawer({
       {/* ============================================================== */}
       {/* 4. PRIVACY SUB-PAGE (Radio-Button Sub-Pages)                    */}
       {/* ============================================================== */}
-      {currentView === 'privacy' && !subView && (
+      {activeSettingsSubView === 'privacy' && !subView && (
         <div className="w-full h-full flex flex-col">
-          {renderSubHeader('Privacy', () => setCurrentView('main'))}
+          {renderSubHeader('Privacy', () => setActiveSettingsSubView('main'))}
           <div className="flex-1 overflow-y-auto space-y-2 pb-6">
             {/* Section 1: Who can see my personal info */}
             <div className="p-4 space-y-1">
@@ -999,7 +1052,7 @@ function SettingsDrawer({
       )}
 
       {/* 4.1 Last Seen and Online Radio Sub-Screen */}
-      {currentView === 'privacy' && subView === 'privacy_last_seen' && renderRadioSubScreen({
+      {activeSettingsSubView === 'privacy' && subView === 'privacy_last_seen' && renderRadioSubScreen({
         title: 'Last seen and online',
         sectionLabel: 'Who can see my last seen & online status',
         options: ['Everyone', 'My contacts', 'My contacts except...', 'Nobody'],
@@ -1012,7 +1065,7 @@ function SettingsDrawer({
       })}
 
       {/* 4.2 Profile Picture Radio Sub-Screen */}
-      {currentView === 'privacy' && subView === 'privacy_photo' && renderRadioSubScreen({
+      {activeSettingsSubView === 'privacy' && subView === 'privacy_photo' && renderRadioSubScreen({
         title: 'Profile photo',
         sectionLabel: 'Who can see my profile photo',
         options: ['Everyone', 'My contacts', 'My contacts except...', 'Nobody'],
@@ -1025,7 +1078,7 @@ function SettingsDrawer({
       })}
 
       {/* 4.3 About Radio Sub-Screen */}
-      {currentView === 'privacy' && subView === 'privacy_about' && renderRadioSubScreen({
+      {activeSettingsSubView === 'privacy' && subView === 'privacy_about' && renderRadioSubScreen({
         title: 'About',
         sectionLabel: 'Who can see my About information',
         options: ['Everyone', 'My contacts', 'My contacts except...', 'Nobody'],
@@ -1038,7 +1091,7 @@ function SettingsDrawer({
       })}
 
       {/* 4.4 Status Radio Sub-Screen */}
-      {currentView === 'privacy' && subView === 'privacy_status' && renderRadioSubScreen({
+      {activeSettingsSubView === 'privacy' && subView === 'privacy_status' && renderRadioSubScreen({
         title: 'Status privacy',
         sectionLabel: 'Who can see my status updates',
         options: ['Everyone', 'My contacts', 'My contacts except...', 'Nobody'],
@@ -1051,7 +1104,7 @@ function SettingsDrawer({
       })}
 
       {/* 4.5 Disappearing Messages Default Timer Radio Sub-Screen */}
-      {currentView === 'privacy' && subView === 'privacy_timer' && renderRadioSubScreen({
+      {activeSettingsSubView === 'privacy' && subView === 'privacy_timer' && renderRadioSubScreen({
         title: 'Default message timer',
         sectionLabel: 'Start new chats with a default disappearing timer',
         options: ['24 hours', '7 days', '90 days', 'Off'],
@@ -1064,7 +1117,7 @@ function SettingsDrawer({
       })}
 
       {/* 4.6 Groups Radio Sub-Screen */}
-      {currentView === 'privacy' && subView === 'privacy_groups' && renderRadioSubScreen({
+      {activeSettingsSubView === 'privacy' && subView === 'privacy_groups' && renderRadioSubScreen({
         title: 'Groups',
         sectionLabel: 'Who can add me to groups',
         options: ['Everyone', 'My contacts', 'My contacts except...'],
@@ -1077,7 +1130,7 @@ function SettingsDrawer({
       })}
 
       {/* 4.7 Blocked Contacts Sub-Screen */}
-      {currentView === 'privacy' && subView === 'privacy_blocked' && (
+      {activeSettingsSubView === 'privacy' && subView === 'privacy_blocked' && (
         <div className="w-full h-full flex flex-col">
           {renderSubHeader('Blocked contacts', () => setSubView(null))}
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
@@ -1126,7 +1179,7 @@ function SettingsDrawer({
       )}
 
       {/* 4.8 App Lock Sub-Screen */}
-      {currentView === 'privacy' && subView === 'privacy_app_lock' && (
+      {activeSettingsSubView === 'privacy' && subView === 'privacy_app_lock' && (
         <div className="w-full h-full flex flex-col">
           {renderSubHeader('App lock', () => setSubView(null))}
           <div className="flex-1 overflow-y-auto p-5 space-y-6">
@@ -1201,9 +1254,9 @@ function SettingsDrawer({
       {/* ============================================================== */}
       {/* 5. CHATS SUB-PAGE                                              */}
       {/* ============================================================== */}
-      {currentView === 'chats' && (
+      {activeSettingsSubView === 'chats' && (
         <div className="w-full h-full flex flex-col">
-          {renderSubHeader('Chats', () => setCurrentView('main'))}
+          {renderSubHeader('Chats', () => setActiveSettingsSubView('main'))}
           <div className="flex-1 overflow-y-auto p-5 space-y-5">
             <div className="p-4 rounded-2xl bg-[#f0f2f5] dark:bg-[#202c33] space-y-3">
               <div className="flex items-center justify-between">
@@ -1258,9 +1311,9 @@ function SettingsDrawer({
       {/* ============================================================== */}
       {/* 6. APPEARANCE SUB-PAGE (Custom Chat Themes & Wallpapers)       */}
       {/* ============================================================== */}
-      {currentView === 'appearance' && (
+      {activeSettingsSubView === 'appearance' && (
         <div className="w-full h-full flex flex-col">
-          {renderSubHeader('Appearance & Themes', () => setCurrentView('main'))}
+          {renderSubHeader('Appearance & Themes', () => setActiveSettingsSubView('main'))}
           <div className="flex-1 overflow-y-auto p-5 space-y-6">
             <div>
               <h4 className="text-[15px] font-bold text-[#111b21] dark:text-white mb-1">
@@ -1378,9 +1431,9 @@ function SettingsDrawer({
       {/* ============================================================== */}
       {/* 7. BROADCASTS SUB-PAGE                                         */}
       {/* ============================================================== */}
-      {currentView === 'broadcasts' && (
+      {activeSettingsSubView === 'broadcasts' && (
         <div className="w-full h-full flex flex-col">
-          {renderSubHeader('Broadcasts', () => setCurrentView('main'))}
+          {renderSubHeader('Broadcasts', () => setActiveSettingsSubView('main'))}
           <div className="flex-1 overflow-y-auto p-5 space-y-4">
             <div className="p-4 rounded-2xl bg-[#0055ff]/10 border border-[#0055ff]/20">
               <h5 className="text-[14.5px] font-bold text-[#0055ff] mb-1">
@@ -1407,9 +1460,9 @@ function SettingsDrawer({
       {/* ============================================================== */}
       {/* 8. NOTIFICATIONS SUB-PAGE                                      */}
       {/* ============================================================== */}
-      {currentView === 'notifications' && (
+      {activeSettingsSubView === 'notifications' && (
         <div className="w-full h-full flex flex-col">
-          {renderSubHeader('Notifications', () => setCurrentView('main'))}
+          {renderSubHeader('Notifications', () => setActiveSettingsSubView('main'))}
           <div className="flex-1 overflow-y-auto p-5 space-y-4">
             <div className="p-4 rounded-2xl bg-[#f0f2f5] dark:bg-[#202c33] space-y-3">
               <div className="flex items-center justify-between">
@@ -1458,9 +1511,9 @@ function SettingsDrawer({
       {/* ============================================================== */}
       {/* 9. STORAGE AND DATA SUB-PAGE                                   */}
       {/* ============================================================== */}
-      {currentView === 'storage' && (
+      {activeSettingsSubView === 'storage' && (
         <div className="w-full h-full flex flex-col">
-          {renderSubHeader('Storage and data', () => setCurrentView('main'))}
+          {renderSubHeader('Storage and data', () => setActiveSettingsSubView('main'))}
           <div className="flex-1 overflow-y-auto p-5 space-y-5">
             <div className="p-4 rounded-2xl bg-[#f0f2f5] dark:bg-[#202c33] space-y-3">
               <h5 className="text-[14.5px] font-bold text-[#111b21] dark:text-white">Storage Usage</h5>
@@ -1503,9 +1556,9 @@ function SettingsDrawer({
       {/* ============================================================== */}
       {/* 10. APP LANGUAGE SUB-PAGE (Global 22 + Indian 9 Live i18n)     */}
       {/* ============================================================== */}
-      {currentView === 'language' && (
+      {activeSettingsSubView === 'language' && (
         <div className="w-full h-full flex flex-col">
-          {renderSubHeader(`${t('appLanguage') || 'App language'} (${GLOBAL_LANGUAGES.length + INDIAN_LANGUAGES.length})`, () => setCurrentView('main'))}
+          {renderSubHeader(`${t('appLanguage') || 'App language'} (${GLOBAL_LANGUAGES.length + INDIAN_LANGUAGES.length})`, () => setActiveSettingsSubView('main'))}
           <div className="flex-1 overflow-y-auto pb-8">
             <div className="px-5 py-2.5 bg-white/95 dark:bg-[#111b21]/95 backdrop-blur-xs sticky top-0 z-10">
               <span className="text-[11px] font-bold uppercase tracking-wider text-[#00a884]">
@@ -1566,9 +1619,9 @@ function SettingsDrawer({
       {/* ============================================================== */}
       {/* 11. HELP AND FEEDBACK (Clean, No Gemini reference, No auto-toast)*/}
       {/* ============================================================== */}
-      {currentView === 'help' && !subView && (
+      {activeSettingsSubView === 'help' && !subView && (
         <div className="w-full h-full flex flex-col">
-          {renderSubHeader('Help and feedback', () => setCurrentView('main'))}
+          {renderSubHeader('Help and feedback', () => setActiveSettingsSubView('main'))}
           <div className="flex-1 overflow-y-auto p-5 space-y-4">
             <div className="p-4 rounded-2xl bg-[#f0f2f5] dark:bg-[#202c33] space-y-2">
               <h5 className="text-[15.5px] font-bold text-[#111b21] dark:text-white">
@@ -1604,7 +1657,7 @@ function SettingsDrawer({
       )}
 
       {/* 11.1 Dedicated Terms and Privacy Policy Sub-Page */}
-      {currentView === 'help' && subView === 'help_terms' && (
+      {activeSettingsSubView === 'help' && subView === 'help_terms' && (
         <div className="w-full h-full flex flex-col">
           {renderSubHeader('Terms and Privacy Policy', () => setSubView(null))}
           <div className="flex-1 overflow-y-auto p-5 space-y-5 text-[13.5px] text-[#111b21] dark:text-[#e9edef] leading-relaxed">
@@ -1647,7 +1700,7 @@ function SettingsDrawer({
       )}
 
       {/* 11.2 Dedicated Contact Us & Send Feedback Sub-Page */}
-      {currentView === 'help' && subView === 'help_contact' && (
+      {activeSettingsSubView === 'help' && subView === 'help_contact' && (
         <div className="w-full h-full flex flex-col">
           {renderSubHeader('Contact Us & Feedback', () => setSubView(null))}
           <div className="flex-1 overflow-y-auto p-5 space-y-4">

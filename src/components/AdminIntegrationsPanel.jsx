@@ -17,31 +17,64 @@ export default function AdminIntegrationsPanel({
   const [audit, setAudit] = useState({ source: 'Loading...', isWorkspaceAdmin: false, users: [] });
   const [dirSearch, setDirSearch] = useState('');
 
+  const safeUserId = currentUser?.id || '';
+  const safeUserName = currentUser?.name || '';
+  const safeUserUsername = currentUser?.username || '';
+  const membersKey = useMemo(
+    () =>
+      (Array.isArray(members) ? members : [])
+        .map((m) => `${m?.id || ''}:${m?.handle || m?.username || ''}:${m?.name || ''}`)
+        .join('|'),
+    [members]
+  );
+  const adminsKey = useMemo(
+    () => (Array.isArray(admins) ? admins.join('|') : ''),
+    [admins]
+  );
+
   useEffect(() => {
     let mounted = true;
+    const stableUser = safeUserId
+      ? { id: safeUserId, name: safeUserName, username: safeUserUsername }
+      : null;
+
     fetchAdminDirectoryAudit({
       accessToken: googleToken,
-      currentUser,
+      currentUser: stableUser,
       members,
       admins,
     }).then((res) => {
-      if (mounted) setAudit(res);
+      if (!mounted || !res) return;
+      setAudit((prev) => {
+        if (
+          prev.source === res.source &&
+          prev.isWorkspaceAdmin === res.isWorkspaceAdmin &&
+          prev.users.length === (res.users?.length || 0)
+        ) {
+          return prev;
+        }
+        return res;
+      });
     });
     return () => {
       mounted = false;
     };
-  }, [googleToken, currentUser, members, admins]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [googleToken, safeUserId, safeUserName, safeUserUsername, membersKey, adminsKey]);
 
   const mapsKeySet = Boolean(getGoogleMapsApiKey());
 
-  const apiBadges = [
-    { name: 'Maps JS', status: mapsKeySet ? 'Live Key' : 'OSM Ready', ok: true },
-    { name: 'Roads', status: mapsKeySet ? 'Snapping On' : 'GPS Fallback', ok: true },
-    { name: 'CalDAV', status: '.ics + Sync', ok: true },
-    { name: 'Dialogflow', status: 'NLU Router', ok: true },
-    { name: 'Admin SDK', status: audit.isWorkspaceAdmin ? 'Workspace' : 'Directory', ok: true },
-    { name: 'Meet & Gmail', status: googleToken ? 'Connected' : 'OAuth Ready', ok: Boolean(googleToken) },
-  ];
+  const apiBadges = useMemo(
+    () => [
+      { name: 'Maps JS', status: mapsKeySet ? 'Live Key' : 'OSM Ready', ok: true },
+      { name: 'Roads', status: mapsKeySet ? 'Snapping On' : 'GPS Fallback', ok: true },
+      { name: 'CalDAV', status: '.ics + Sync', ok: true },
+      { name: 'Dialogflow', status: 'NLU Router', ok: true },
+      { name: 'Admin SDK', status: audit.isWorkspaceAdmin ? 'Workspace' : 'Directory', ok: true },
+      { name: 'Meet & Gmail', status: googleToken ? 'Connected' : 'OAuth Ready', ok: Boolean(googleToken) },
+    ],
+    [mapsKeySet, audit.isWorkspaceAdmin, googleToken]
+  );
 
   const filteredUsers = useMemo(() => {
     const q = dirSearch.trim().toLowerCase();
