@@ -389,7 +389,11 @@ export default function NewChatModal({ isOpen, onClose, onStartChat, onOpenNewGr
                       className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white dark:bg-[#111b21] border border-black/5 dark:border-white/5"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        {contact.photo ? (
+                        {contact.id === 'bot_nexo_ai' ||
+                        String(contact.username || '').trim().toLowerCase().replace(/^@/, '') === 'nexo_ai' ||
+                        String(contact.full_name || '').includes('Nexo AI') ? (
+                          <NexoAiAvatar className="w-8 h-8 flex-shrink-0" />
+                        ) : contact.photo ? (
                           <img
                             src={contact.photo}
                             alt={contact.full_name}
@@ -450,7 +454,9 @@ export default function NewChatModal({ isOpen, onClose, onStartChat, onOpenNewGr
                 onClick={() => handleStart(item)}
                 className="flex items-center gap-3 p-2.5 rounded-xl hover:bg-[#f0f2f5] dark:hover:bg-[#111b21] cursor-pointer transition-colors group"
               >
-                {item.id === 'bot_nexo_ai' || item.username === '@nexo_ai' ? (
+                {item.id === 'bot_nexo_ai' ||
+                String(item.username || '').trim().toLowerCase().replace(/^@/, '') === 'nexo_ai' ||
+                String(item.full_name || '').includes('Nexo AI') ? (
                   <NexoAiAvatar className="w-9 h-9 flex-shrink-0" />
                 ) : (
                   <AvatarIcon size="sm" name={item.full_name} />

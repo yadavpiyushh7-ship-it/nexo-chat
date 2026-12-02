@@ -4,7 +4,6 @@ const MODEL_FALLBACKS = [
   "gemini-2.5-flash",
   "gemini-2.5-flash-lite",
   "gemini-2.0-flash",
-  "gemini-2.0-flash-lite",
 ];
 
 const SYSTEM_INSTRUCTION =
@@ -93,18 +92,25 @@ export default async function handler(req, res) {
       .filter(Boolean);
 
     const userParts = [];
+    const attMime = String(attachment?.mimeType || "").toLowerCase();
+    const isAllowedInlineMime =
+      attMime === "application/pdf" ||
+      (attMime.startsWith("image/") && !attMime.includes("svg") && !attMime.includes("bmp"));
+
     let combinedText = userMessage;
     if (attachment?.extractedText && typeof attachment.extractedText === "string") {
       combinedText = `[Attached Document: ${attachment.fileName || "Document"}]\n${attachment.extractedText.slice(0, 60000)}\n\nUser Query:\n${userMessage}`;
-    } else if (attachment?.metadataSummary && !attachment?.base64Data) {
+    } else if (attachment?.metadataSummary && !(attachment?.base64Data && isAllowedInlineMime)) {
       combinedText = `[Attached File Info: ${attachment.metadataSummary}]\n\nUser Query:\n${userMessage}`;
+    } else if (attachment?.fileName && attachment?.base64Data && !isAllowedInlineMime) {
+      combinedText = `[Attached File Info: ${attachment.fileName} (${attachment.mimeType || "unsupported binary for inlineData"})]\n\nUser Query:\n${userMessage}`;
     }
     userParts.push({ text: combinedText });
 
-    if (attachment?.base64Data && attachment?.mimeType) {
+    if (attachment?.base64Data && isAllowedInlineMime) {
       userParts.push({
         inlineData: {
-          mimeType: attachment.mimeType,
+          mimeType: attMime,
           data: attachment.base64Data,
         },
       });
@@ -176,21 +182,24 @@ export default async function handler(req, res) {
       }
     }
 
+    const reason = lastErr?.message ? ` (${lastErr.message})` : "";
+
     if (isQuotaOrRateLimitError(lastErr)) {
       return res.status(429).json({
-        error:
-          "Nexo AI is temporarily busy due to Gemini free-tier rate limits across fallback models. Please wait a few seconds and send your message again.",
+        error: `Nexo AI is temporarily busy due to Gemini free-tier rate limits across fallback models${reason}. Please wait a few seconds and send your message again.`,
+        reason: lastErr?.message || null,
       });
     }
 
     return res.status(500).json({
-      error:
-        "Nexo AI could not process that request right now. Please try re-sending or attaching a supported document/image.",
+      error: `Nexo AI could not process that request right now${reason}. Please try re-sending or attaching a supported document/image.`,
+      reason: lastErr?.message || null,
     });
   } catch (err) {
     console.error("Nexo AI (/api/my-bot) error:", err);
     return res.status(500).json({
-      error: "Something went wrong while contacting Nexo AI. Please try again shortly.",
+      error: `Something went wrong while contacting Nexo AI (${err?.message || "Unknown error"}). Please try again shortly.`,
+      reason: err?.message || null,
     });
   }
 }

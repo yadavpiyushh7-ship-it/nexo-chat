@@ -242,11 +242,27 @@ export default function App() {
           const hasNexoAi = parsed.some((c) => c.id === 'bot_nexo_ai');
           const withNexoAi = hasNexoAi ? parsed : [createNexoAiChat(), ...parsed];
           localStorage.setItem('nexo_pins_v3_migrated', '1');
-          return withNexoAi.map((c) => ({
-            ...c,
-            pinned: savedPins.includes(c.id),
-            ...(c.id === 'bot_nexo_ai' ? { online: true, typing: false } : {}),
-          }));
+          return withNexoAi.map((c) => {
+            const isNexoBot =
+              c.id === 'bot_nexo_ai' ||
+              String(c.username || c.handle || '').trim().toLowerCase().replace(/^@/, '') === 'nexo_ai';
+            return {
+              ...c,
+              pinned: savedPins.includes(c.id),
+              ...(isNexoBot
+                ? {
+                    isBot: true,
+                    isNexoAi: true,
+                    avatar: null,
+                    online: true,
+                    typing: false,
+                    messages: Array.isArray(c.messages)
+                      ? c.messages.map((m) => (m.isSender ? m : { ...m, senderAvatar: null }))
+                      : [],
+                  }
+                : {}),
+            };
+          });
         }
       }
       localStorage.setItem('nexo_initialized', '1');
@@ -2963,13 +2979,17 @@ export default function App() {
 
     const isString = typeof payload === 'string';
     const text = isString ? payload : (payload.text || '');
-    const image = !isString ? (payload.image || payload.mediaUrl || null) : null;
-    const is_hd = !isString ? Boolean(payload.is_hd) : false;
-    const quote = !isString ? (payload.quote || null) : null;
-    const attachment = !isString ? (payload.attachment || null) : null;
     const audio_url = !isString ? (payload.audio_url || (payload.mediaType === 'audio' ? (payload.mediaUrl || payload.attachment) : null)) : null;
     const audio_duration = !isString ? (payload.audio_duration || payload.duration || null) : null;
-    const mediaType = !isString ? (payload.mediaType || (audio_url ? 'audio' : image ? 'image' : null)) : null;
+    const rawMediaType = !isString ? (payload.mediaType || null) : null;
+    const image = !isString
+      ? (payload.image || (rawMediaType === 'image' ? payload.mediaUrl : null) || null)
+      : null;
+    const is_hd = !isString ? Boolean(payload.is_hd) : false;
+    const quote = !isString ? (payload.quote || null) : null;
+    const attachment = !isString ? (payload.attachment || payload.fileUrl || payload.url || null) : null;
+    const fileUrl = !isString ? (payload.fileUrl || payload.url || payload.attachment || payload.mediaUrl || null) : null;
+    const mediaType = !isString ? (rawMediaType || (audio_url ? 'audio' : image ? 'image' : attachment ? 'document' : null)) : null;
     const fileName = !isString ? (payload.fileName || null) : null;
     const fileSize = !isString ? (payload.fileSize || null) : null;
     const fileExt = !isString ? (payload.fileExt || null) : null;
@@ -3296,7 +3316,7 @@ export default function App() {
       }
     }
 
-    if (targetChatId === 'bot_nexo_ai' && (cleanText.trim() || image || attachment || audio_url || rawFile)) {
+    if (targetChatId === 'bot_nexo_ai' && (cleanText.trim() || image || attachment || fileUrl || audio_url || rawFile)) {
       const syncBotMsgToSupabase = (msgObj) => {
         const uid = userRef.current?.id;
         if (!isValidUUID(uid)) return;
@@ -3353,11 +3373,13 @@ export default function App() {
         let replyText = '';
         try {
           let preparedAttachment = null;
-          const hasUploadedMedia = Boolean(rawFile || attachment || image || audio_url);
+          const hasUploadedMedia = Boolean(rawFile || attachment || fileUrl || image || audio_url);
           if (hasUploadedMedia) {
             preparedAttachment = await extractNexoAiAttachment({
               rawFile,
               attachment: attachment || audio_url || null,
+              fileUrl: fileUrl || attachment || audio_url || image || null,
+              url: fileUrl || attachment || null,
               image,
               mimeType,
               fileName,

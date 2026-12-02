@@ -159,18 +159,100 @@ export const NewGoogleMeetIcon = ({ className = "w-6 h-6" }) => (
   </svg>
 );
 
-export const NexoAiAvatar = ({ className = "w-10 h-10" }) => (
-  <div className={`${className} rounded-full overflow-hidden flex-shrink-0 shadow-xs border border-black/10 dark:border-white/15 bg-black`}>
-    <img
-      src="/nexo-ai-icon.jpg"
-      alt="Nexo AI"
-      className="w-full h-full object-cover rounded-full"
-      onError={(e) => {
-        e.currentTarget.onerror = null;
-        e.currentTarget.src = "/neco-ai-icon.jpeg";
-      }}
-    />
-  </div>
-);
+export const NexoAiAvatar = ({ className = "w-10 h-10" }) => {
+  const [imgFailed, setImgFailed] = React.useState(false);
+
+  return (
+    <div
+      className={`relative ${className} rounded-full overflow-hidden flex-shrink-0 shadow-xs border border-black/15 dark:border-white/15 bg-[#070b1a] flex items-center justify-center`}
+      title="Nexo AI (@nexo_ai)"
+    >
+      {/* Instant inline SVG fallback matching glowing pink-purple-blue double speech bubble, neural network & glowing N wave */}
+      <svg
+        viewBox="0 0 64 64"
+        className="w-full h-full block"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        aria-hidden={!imgFailed}
+      >
+        <defs>
+          <radialGradient id="nexoAiBg" cx="50%" cy="45%" r="55%">
+            <stop offset="0%" stopColor="#161b3a" />
+            <stop offset="65%" stopColor="#0b0f26" />
+            <stop offset="100%" stopColor="#050816" />
+          </radialGradient>
+          <linearGradient id="nexoAiBubbleGrad" x1="10" y1="12" x2="54" y2="52" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#ff4ecd" />
+            <stop offset="50%" stopColor="#9d4edd" />
+            <stop offset="100%" stopColor="#38bdf8" />
+          </linearGradient>
+          <linearGradient id="nexoAiBackBubble" x1="18" y1="8" x2="56" y2="42" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#38bdf8" />
+            <stop offset="55%" stopColor="#8b5cf6" />
+            <stop offset="100%" stopColor="#ec4899" />
+          </linearGradient>
+          <filter id="nexoAiGlow" x="-25%" y="-25%" width="150%" height="150%">
+            <feGaussianBlur stdDeviation="1.6" result="blur" />
+            <feMerge>
+              <feMergeNode in="blur" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
+        </defs>
+        <circle cx="32" cy="32" r="32" fill="url(#nexoAiBg)" />
+        {/* Subtle neural network nodes & synapses */}
+        <g opacity="0.5" stroke="#60a5fa" strokeWidth="0.9">
+          <line x1="12" y1="18" x2="21" y2="14" />
+          <line x1="52" y1="18" x2="43" y2="13" />
+          <line x1="13" y1="45" x2="20" y2="50" />
+          <line x1="51" y1="46" x2="42" y2="51" />
+          <circle cx="12" cy="18" r="1.5" fill="#f472b6" stroke="none" />
+          <circle cx="52" cy="18" r="1.5" fill="#38bdf8" stroke="none" />
+          <circle cx="13" cy="45" r="1.5" fill="#a855f7" stroke="none" />
+          <circle cx="51" cy="46" r="1.5" fill="#38bdf8" stroke="none" />
+        </g>
+        {/* Back speech bubble outline */}
+        <path
+          d="M24 14.5C24 12.57 25.57 11 27.5 11H47C49.76 11 52 13.24 52 16V33C52 35.76 49.76 38 47 38H44.5V43L38.5 38H27.5"
+          stroke="url(#nexoAiBackBubble)"
+          strokeWidth="2.3"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          filter="url(#nexoAiGlow)"
+        />
+        {/* Front glowing speech bubble */}
+        <path
+          d="M15 20C15 17.24 17.24 15 20 15H41C43.76 15 46 17.24 46 20V38.5C46 41.26 43.76 43.5 41 43.5H27.5L19 50.5V43.5H20C17.24 43.5 15 41.26 15 38.5V20Z"
+          fill="#0b1029"
+          fillOpacity="0.88"
+          stroke="url(#nexoAiBubbleGrad)"
+          strokeWidth="2.6"
+          strokeLinejoin="round"
+          filter="url(#nexoAiGlow)"
+        />
+        {/* Glowing white 'N' neural wave inside bubble */}
+        <path
+          d="M22.5 36V23.2C22.5 22.3 23.65 21.95 24.18 22.68L36.82 35.82C37.35 36.55 38.5 36.2 38.5 35.3V22.5"
+          stroke="#FFFFFF"
+          strokeWidth="3.1"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          filter="url(#nexoAiGlow)"
+        />
+        <circle cx="22.5" cy="36" r="1.7" fill="#f472b6" />
+        <circle cx="38.5" cy="22.5" r="1.7" fill="#38bdf8" />
+      </svg>
+
+      {!imgFailed && (
+        <img
+          src="/nexo-ai-icon.jpg"
+          alt="Nexo AI"
+          className="absolute inset-0 w-full h-full object-cover rounded-full"
+          onError={() => setImgFailed(true)}
+        />
+      )}
+    </div>
+  );
+};
 
 export const NexoAiAvatarIcon = NexoAiAvatar;

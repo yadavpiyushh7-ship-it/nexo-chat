@@ -457,6 +457,12 @@ export default function Sidebar({
             const isMutedByFocus = focusMode && !chat.isSelfChat && !chat.isPlacementAlert;
             const visibleUnread = isMutedByFocus ? 0 : (chat.unreadCount || 0);
 
+            const isNexoAiChat =
+              chat.id === 'bot_nexo_ai' ||
+              Boolean(chat.isNexoAi) ||
+              String(chat.username || chat.handle || '').trim().toLowerCase().replace(/^@/, '') === 'nexo_ai' ||
+              String(locChat.name || chat.name || '').includes('Nexo AI');
+
             return (
               <div
                 key={chat.id}
@@ -471,9 +477,11 @@ export default function Sidebar({
                   <AvatarIcon
                     size="md"
                     isGroup={chat.isGroup}
-                    isNexoAi={chat.id === 'bot_nexo_ai' || chat.isNexoAi}
+                    isNexoAi={isNexoAiChat}
+                    chatId={chat.id}
+                    username={chat.username || chat.handle}
                     name={locChat.name}
-                    avatar={chat.isSelfChat ? (user?.avatar || user?.avatar_url || chat.avatar) : chat.avatar}
+                    avatar={isNexoAiChat ? null : (chat.isSelfChat ? (user?.avatar || user?.avatar_url || chat.avatar) : chat.avatar)}
                     showOnline={chat.online && !isMutedByFocus}
                     online={chat.online}
                   />

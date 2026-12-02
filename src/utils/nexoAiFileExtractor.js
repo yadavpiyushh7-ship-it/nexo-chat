@@ -13,8 +13,6 @@ const SPREADSHEET_EXTS = new Set(['xlsx', 'xls', 'ods', 'csv', 'tsv']);
 const PPT_EXTS = new Set(['pptx', 'ppt']);
 const WORD_EXTS = new Set(['docx', 'doc']);
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'heic', 'bmp', 'svg']);
-const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'webm', 'm4a', 'aac', 'flac']);
-const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi']);
 
 function dataUrlToBytes(dataUrl = '') {
   const commaIdx = String(dataUrl).indexOf(',');
@@ -78,20 +76,71 @@ async function convertSvgOrBmpToPngBase64(dataUrl) {
   });
 }
 
-function extractXmlSlideText(xmlString = '') {
+function findParagraphOwner(node) {
+  let curr = node?.parentNode || null;
+  while (curr) {
+    if (String(curr.localName || '').toLowerCase() === 'p') {
+      return curr;
+    }
+    curr = curr.parentNode || null;
+  }
+  return null;
+}
+
+export function extractXmlSlideText(xmlText = '') {
   if (typeof DOMParser !== 'undefined') {
     try {
-      const doc = new DOMParser().parseFromString(xmlString, 'application/xml');
-      const nodes = doc.getElementsByTagNameNS('*', 't');
-      const runs = [];
-      for (let i = 0; i < nodes.length; i += 1) {
-        const val = (nodes[i].textContent || '').trim();
-        if (val) runs.push(val);
+      const xmlDoc = new DOMParser().parseFromString(xmlText, 'application/xml');
+      const textNodes = xmlDoc.getElementsByTagNameNS('*', 't');
+      const lines = [];
+      let currentParagraph = null;
+      let currentLineParts = [];
+
+      for (let i = 0; i < textNodes.length; i += 1) {
+        const node = textNodes[i];
+        const val = String(node.textContent || '');
+        if (!val.trim()) continue;
+        const para = findParagraphOwner(node);
+        if (para !== currentParagraph) {
+          if (currentLineParts.length > 0) {
+            lines.push(currentLineParts.join('').trim());
+          }
+          currentParagraph = para;
+          currentLineParts = [val];
+        } else {
+          currentLineParts.push(val);
+        }
       }
-      if (runs.length > 0) return runs.join(' ');
+      if (currentLineParts.length > 0) {
+        lines.push(currentLineParts.join('').trim());
+      }
+      const clean = lines.filter(Boolean).join('\n');
+      if (clean) return clean;
     } catch {}
   }
-  const matches = [...String(xmlString).matchAll(/<a:t[^>]*>([\s\S]*?)<\/a:t>/gi)];
+
+  const paraMatches = [...String(xmlText).matchAll(/<a:p\b[^>]*>([\s\S]*?)<\/a:p>/gi)];
+  if (paraMatches.length > 0) {
+    const lines = paraMatches
+      .map((pm) => {
+        const tMatches = [...String(pm[1] || '').matchAll(/<(?:[a-zA-Z0-9_-]+:)?t\b[^>]*>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?t>/gi)];
+        return tMatches
+          .map((tm) =>
+            String(tm[1] || '')
+              .replace(/&amp;/g, '&')
+              .replace(/&lt;/g, '<')
+              .replace(/&gt;/g, '>')
+              .replace(/&quot;/g, '"')
+              .replace(/&#39;/g, "'")
+          )
+          .join('')
+          .trim();
+      })
+      .filter(Boolean);
+    if (lines.length > 0) return lines.join('\n');
+  }
+
+  const matches = [...String(xmlText).matchAll(/<(?:[a-zA-Z0-9_-]+:)?t\b[^>]*>([\s\S]*?)<\/(?:[a-zA-Z0-9_-]+:)?t>/gi)];
   return matches
     .map((m) =>
       String(m[1] || '')
@@ -103,19 +152,23 @@ function extractXmlSlideText(xmlString = '') {
         .trim()
     )
     .filter(Boolean)
-    .join(' ');
+    .join('\n');
 }
 
 export async function extractNexoAiAttachment({
   rawFile = null,
   attachment = null,
+  fileUrl = null,
+  url = null,
+  mediaUrl = null,
   image = null,
   mimeType = '',
   fileName = '',
   fileExt = '',
   fileSize = '',
 } = {}) {
-  if (!rawFile && !attachment && !image) return null;
+  const resolvedSourceUrl = fileUrl || url || attachment || mediaUrl || image || '';
+  if (!rawFile && !resolvedSourceUrl) return null;
 
   const resolvedName =
     rawFile?.name || fileName || (image ? 'Uploaded_Image.png' : 'Attached_File');
@@ -126,33 +179,53 @@ export async function extractNexoAiAttachment({
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
   const rawMime = (rawFile?.type || mimeType || '').toLowerCase();
-  const srcDataUrl = image || attachment || '';
 
+  let cachedArrayBuffer = null;
   const readArrayBuffer = async () => {
+    if (cachedArrayBuffer) return cachedArrayBuffer;
     if (rawFile && typeof rawFile.arrayBuffer === 'function') {
-      return rawFile.arrayBuffer();
+      cachedArrayBuffer = await rawFile.arrayBuffer();
+      return cachedArrayBuffer;
     }
-    if (srcDataUrl.includes('base64,')) {
-      return dataUrlToBytes(srcDataUrl).bytes.buffer;
+    if (resolvedSourceUrl) {
+      if (typeof fetch === 'function') {
+        try {
+          const resp = await fetch(resolvedSourceUrl);
+          if (resp.ok) {
+            cachedArrayBuffer = await resp.arrayBuffer();
+            return cachedArrayBuffer;
+          }
+        } catch {}
+      }
+      if (resolvedSourceUrl.includes('base64,')) {
+        cachedArrayBuffer = dataUrlToBytes(resolvedSourceUrl).bytes.buffer;
+        return cachedArrayBuffer;
+      }
     }
     return null;
   };
 
   const readUtf8Text = async () => {
+    const buf = await readArrayBuffer();
+    if (buf) {
+      return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(buf));
+    }
     if (rawFile && typeof rawFile.text === 'function') {
       return rawFile.text();
     }
-    if (srcDataUrl.startsWith('data:')) {
-      return new TextDecoder('utf-8', { fatal: false }).decode(dataUrlToBytes(srcDataUrl).bytes);
+    if (resolvedSourceUrl.startsWith('data:') && resolvedSourceUrl.includes('base64,')) {
+      return new TextDecoder('utf-8', { fatal: false }).decode(
+        dataUrlToBytes(resolvedSourceUrl).bytes
+      );
     }
     return '';
   };
 
   const getBase64AndDataUrl = async (fallbackMime) => {
-    if (srcDataUrl && srcDataUrl.includes('base64,')) {
+    if (resolvedSourceUrl && resolvedSourceUrl.startsWith('data:') && resolvedSourceUrl.includes('base64,')) {
       return {
-        dataUrl: srcDataUrl,
-        base64: srcDataUrl.split('base64,')[1] || '',
+        dataUrl: resolvedSourceUrl,
+        base64: resolvedSourceUrl.split('base64,')[1] || '',
       };
     }
     const buf = await readArrayBuffer();
@@ -164,7 +237,7 @@ export async function extractNexoAiAttachment({
     };
   };
 
-  // 1. PowerPoint (.pptx, .ppt) — unzip XML slides via JSZip (never send as inlineData)
+  // 1. PowerPoint (.pptx, .ppt) — unzip XML slides via JSZip + DOMParser getElementsByTagNameNS("*", "t")
   if (
     PPT_EXTS.has(extLower) ||
     rawMime.includes('presentationml') ||
@@ -185,9 +258,11 @@ export async function extractNexoAiAttachment({
         const slidesText = [];
         for (const entryPath of slideEntries) {
           const slideNum = (entryPath.match(/slide(\d+)\.xml/i) || [])[1] || slidesText.length + 1;
-          const xml = await zip.files[entryPath].async('string');
-          const txt = extractXmlSlideText(xml);
-          if (txt) slidesText.push(`Slide ${slideNum}: ${txt}`);
+          const xmlText = await zip.files[entryPath].async('string');
+          const txt = extractXmlSlideText(xmlText);
+          if (txt) {
+            slidesText.push(`Slide ${slideNum}:\n${txt}`);
+          }
         }
 
         if (slidesText.length > 0) {
@@ -197,9 +272,19 @@ export async function extractNexoAiAttachment({
             extractedText: slidesText.join('\n\n'),
           };
         }
+
+        return {
+          fileName: resolvedName,
+          mimeType: rawMime || 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          metadataSummary: `Presentation ${resolvedName} (${slideEntries.length} slide(s)) contained no selectable text nodes (slides may consist of embedded images).`,
+        };
       }
-    } catch {
-      // Legacy binary .ppt fallback — never send as inlineData
+    } catch (err) {
+      return {
+        fileName: resolvedName,
+        mimeType: rawMime || 'application/vnd.ms-powerpoint',
+        metadataSummary: `File: ${resolvedName} (${fileSize || 'unknown size'}, .${extLower || 'ppt'}) — could not parse XML slides (${err?.message || 'binary .ppt format'}).`,
+      };
     }
     return {
       fileName: resolvedName,
@@ -226,8 +311,12 @@ export async function extractNexoAiAttachment({
           };
         }
       }
-    } catch {
-      // Legacy binary .doc fallback
+    } catch (err) {
+      return {
+        fileName: resolvedName,
+        mimeType: rawMime || 'application/msword',
+        metadataSummary: `File: ${resolvedName} (${fileSize || 'unknown size'}, .${extLower || 'doc'}) — text extraction note: ${err?.message || 'binary format'}.`,
+      };
     }
     return {
       fileName: resolvedName,
@@ -236,7 +325,7 @@ export async function extractNexoAiAttachment({
     };
   }
 
-  // 3. Spreadsheets (.xlsx, .xls, .ods, .csv, .tsv) — convert every sheet via XLSX.utils.sheet_to_csv
+  // 3. Spreadsheets (.xlsx, .xls, .ods, .csv, .tsv) — never send as inlineData
   if (
     SPREADSHEET_EXTS.has(extLower) ||
     rawMime.includes('spreadsheetml') ||
@@ -271,6 +360,11 @@ export async function extractNexoAiAttachment({
         }
       } catch {}
     }
+    return {
+      fileName: resolvedName,
+      mimeType: rawMime || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      metadataSummary: `Spreadsheet: ${resolvedName} (${fileSize || 'unknown size'})`,
+    };
   }
 
   // 4. All Code, Markup & Text Files
@@ -340,35 +434,19 @@ export async function extractNexoAiAttachment({
     }
   }
 
-  // 6. PDF, Audio & Video -> inlineData with exact mimeType
-  if (
-    extLower === 'pdf' ||
-    rawMime === 'application/pdf' ||
-    AUDIO_EXTS.has(extLower) ||
-    rawMime.startsWith('audio/') ||
-    VIDEO_EXTS.has(extLower) ||
-    rawMime.startsWith('video/')
-  ) {
-    const fallbackMime =
-      extLower === 'pdf'
-        ? 'application/pdf'
-        : AUDIO_EXTS.has(extLower)
-        ? `audio/${extLower === 'mp3' ? 'mpeg' : extLower}`
-        : VIDEO_EXTS.has(extLower)
-        ? `video/${extLower === 'mov' ? 'quicktime' : extLower}`
-        : 'application/octet-stream';
-    const exactMime = rawMime || fallbackMime;
-    const { base64 } = await getBase64AndDataUrl(exactMime);
+  // 6. PDF -> inlineData with application/pdf
+  if (extLower === 'pdf' || rawMime === 'application/pdf') {
+    const { base64 } = await getBase64AndDataUrl('application/pdf');
     if (base64) {
       return {
         fileName: resolvedName,
-        mimeType: exactMime,
+        mimeType: 'application/pdf',
         base64Data: base64,
       };
     }
   }
 
-  // 7. Unknown file extensions: try UTF-8 readable text first, otherwise safe metadata
+  // 7. Other files: try UTF-8 readable text first, otherwise safe metadata (never raw binary as inlineData)
   try {
     const candidateText = await readUtf8Text();
     if (candidateText && candidateText.trim() && isMostlyPrintableText(candidateText)) {

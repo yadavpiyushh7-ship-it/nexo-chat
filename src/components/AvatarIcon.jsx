@@ -27,6 +27,9 @@ export default function AvatarIcon({
   size = 'md',
   isGroup = false,
   isNexoAi = false,
+  chatId = null,
+  username = '',
+  handle = '',
   name = '',
   avatar = null,
   className = '',
@@ -40,7 +43,15 @@ export default function AvatarIcon({
   }, [avatar]);
 
   const sizeConfig = SIZE_MAP[size] || SIZE_MAP.md;
-  const showAiBadge = Boolean(isNexoAi || name === 'Nexo AI');
+  const normalizedName = String(name || '').toLowerCase();
+  const normalizedUser = String(username || handle || '').trim().toLowerCase().replace(/^@/, '');
+  const showAiBadge = Boolean(
+    isNexoAi ||
+    chatId === 'bot_nexo_ai' ||
+    normalizedUser === 'nexo_ai' ||
+    normalizedName.includes('nexo ai') ||
+    normalizedName.includes('@nexo_ai')
+  );
 
   // Determine solid color deterministically from name or fallback
   let colorClass = PALETTE[0];

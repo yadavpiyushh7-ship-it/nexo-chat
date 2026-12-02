@@ -399,6 +399,9 @@ export default function Composer({
       image: imagePreview,
       quote: replyingTo ? { sender: replyingTo.sender, text: replyingTo.text } : null,
       attachment: pendingAttachment?.fileUrl || null,
+      fileUrl: pendingAttachment?.fileUrl || null,
+      url: pendingAttachment?.fileUrl || null,
+      rawFile: pendingAttachment?.rawFile || null,
       mediaType: pendingAttachment?.type || (imagePreview ? 'image' : null),
       mimeType: pendingAttachment?.mimeType || (imagePreview ? 'image/jpeg' : null),
       fileName: pendingAttachment?.fileName || imageMeta?.fileName || null,
@@ -431,13 +434,19 @@ export default function Composer({
     const loaded = await Promise.all(
       fileList.map(async (file) => {
         const dataUrl = await readFileAsBase64DataUrl(file);
-        if (!dataUrl) return null;
+        const fallbackBlobUrl =
+          !dataUrl && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+            ? URL.createObjectURL(file)
+            : null;
+        const resolvedUrl = dataUrl || fallbackBlobUrl;
+        if (!resolvedUrl) return null;
         const kind = classifyPreviewKind(file);
         const ext = getFileExtension(file.name);
         return {
           kind,
           rawFile: file,
-          rawSrc: dataUrl,
+          rawSrc: resolvedUrl,
+          fileUrl: resolvedUrl,
           fileName: file.name || `File_${Date.now()}`,
           fileSize: formatExactFileSize(file.size),
           fileExt: ext,
@@ -447,7 +456,12 @@ export default function Composer({
           filterMode: 'none',
           croppedSquare: false,
           overlayText: '',
-          previewText: kind === 'text' ? decodeBase64DataUrlText(dataUrl) : '',
+          previewText:
+            kind === 'text' && dataUrl
+              ? decodeBase64DataUrlText(dataUrl)
+              : kind === 'text' && typeof file.text === 'function'
+              ? (await file.text().catch(() => '')).slice(0, 120000)
+              : '',
         };
       })
     );
@@ -512,10 +526,13 @@ export default function Composer({
         } else {
           const mediaKind =
             item.kind === 'video' ? 'video' : item.kind === 'audio' ? 'audio' : 'document';
+          const srcUrl = item.fileUrl || item.rawSrc || null;
           await onSendMessage({
             text: (item.caption || '').trim(),
-            attachment: item.rawSrc,
-            mediaUrl: item.rawSrc,
+            attachment: srcUrl,
+            fileUrl: srcUrl,
+            url: srcUrl,
+            mediaUrl: srcUrl,
             mediaType: mediaKind,
             mimeType: item.mimeType || 'application/octet-stream',
             fileName: item.fileName,

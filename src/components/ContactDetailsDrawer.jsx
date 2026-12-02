@@ -222,8 +222,22 @@ export default function ContactDetailsDrawer({
             <AvatarIcon
               size="xl"
               isGroup={isGroup}
+              isNexoAi={
+                contact.id === 'bot_nexo_ai' ||
+                Boolean(contact.isNexoAi) ||
+                String(contact.username || contact.handle || '').trim().toLowerCase().replace(/^@/, '') === 'nexo_ai' ||
+                String(contact.name || '').includes('Nexo AI')
+              }
+              chatId={contact.id}
+              username={contact.username || contact.handle}
               name={contact.name}
-              avatar={contact.avatar || contact.avatar_url}
+              avatar={
+                contact.id === 'bot_nexo_ai' ||
+                String(contact.username || contact.handle || '').trim().toLowerCase().replace(/^@/, '') === 'nexo_ai' ||
+                String(contact.name || '').includes('Nexo AI')
+                  ? null
+                  : (contact.avatar || contact.avatar_url)
+              }
               showOnline={!isGroup && contact.online}
               online={!isGroup && contact.online}
             />

@@ -477,15 +477,32 @@ export default function ChatWindow({
             className="flex items-center gap-2.5 min-w-0 cursor-pointer group"
           >
             <div className="relative flex-shrink-0">
-              <AvatarIcon
-                size="md"
-                isGroup={chat.isGroup}
-                isNexoAi={chat.id === 'bot_nexo_ai' || chat.isNexoAi}
-                name={chat.name}
-                avatar={chat.avatar}
-                showOnline={!isUnknownSender && chat.online}
-                online={!isUnknownSender && chat.online}
-              />
+              {(() => {
+                const isNexoAiHeader = Boolean(
+                  chat.id === 'bot_nexo_ai' ||
+                  chat.isNexoAi ||
+                  String(chat.username || chat.handle || '').trim().toLowerCase().replace(/^@/, '') === 'nexo_ai' ||
+                  String(chat.name || '').includes('Nexo AI')
+                );
+                return isNexoAiHeader ? (
+                  <div className="relative flex-shrink-0 inline-flex">
+                    <NexoAiAvatar className="w-11 h-11" />
+                    <span className="absolute bottom-0 right-0 rounded-full ring-2 ring-white dark:ring-[#202c33] bg-emerald-500 w-2.5 h-2.5" />
+                  </div>
+                ) : (
+                  <AvatarIcon
+                    size="md"
+                    isGroup={chat.isGroup}
+                    isNexoAi={isNexoAiHeader}
+                    chatId={chat.id}
+                    username={chat.username || chat.handle}
+                    name={chat.name}
+                    avatar={chat.avatar}
+                    showOnline={!isUnknownSender && chat.online}
+                    online={!isUnknownSender && chat.online}
+                  />
+                );
+              })()}
             </div>
 
             <div className="min-w-0">
@@ -873,19 +890,40 @@ export default function ChatWindow({
                   } : undefined}
                 >
                   {/* Sender Avatar + Name Badge inside Incoming / Group Bubbles */}
-                  {!isMe && (chat.isGroup || rawMsg.senderName || chat.avatar || rawMsg.senderAvatar) && !isDeletedForEveryone && (
-                    <div className={`flex items-center gap-1.5 mb-1 leading-tight ${isStrictImage ? 'px-2 pt-1.5' : ''}`}>
-                      <AvatarIcon
-                        size="xs"
-                        isNexoAi={chat.id === 'bot_nexo_ai'}
-                        name={rawMsg.senderName || displayChat.name}
-                        avatar={rawMsg.senderAvatar || (!chat.isGroup ? chat.avatar : null)}
-                      />
-                      <span className="text-[11px] font-bold text-[#00a884] dark:text-[#00a884]">
-                        {rawMsg.senderName || displayChat.name}
-                      </span>
-                    </div>
-                  )}
+                  {(() => {
+                    const isNexoAiSender = Boolean(
+                      chat.id === 'bot_nexo_ai' ||
+                      chat.isNexoAi ||
+                      String(chat.username || chat.handle || '').trim().toLowerCase().replace(/^@/, '') === 'nexo_ai' ||
+                      String(rawMsg.senderName || '').includes('Nexo AI') ||
+                      String(displayChat.name || '').includes('Nexo AI')
+                    );
+                    if (
+                      isMe ||
+                      isDeletedForEveryone ||
+                      !(isNexoAiSender || chat.isGroup || rawMsg.senderName || chat.avatar || rawMsg.senderAvatar)
+                    ) {
+                      return null;
+                    }
+                    return (
+                      <div className={`flex items-center gap-1.5 mb-1 leading-tight ${isStrictImage ? 'px-2 pt-1.5' : ''}`}>
+                        {isNexoAiSender ? (
+                          <NexoAiAvatar className="w-7 h-7 flex-shrink-0" />
+                        ) : (
+                          <AvatarIcon
+                            size="xs"
+                            chatId={chat.id}
+                            username={chat.username || chat.handle}
+                            name={rawMsg.senderName || displayChat.name}
+                            avatar={rawMsg.senderAvatar || (!chat.isGroup ? chat.avatar : null)}
+                          />
+                        )}
+                        <span className="text-[11px] font-bold text-[#00a884] dark:text-[#00a884]">
+                          {rawMsg.senderName || displayChat.name}
+                        </span>
+                      </div>
+                    );
+                  })()}
 
                   {isDeletedForEveryone ? (
                     <div className="flex items-center gap-1.5 italic text-[13.5px] text-[#8696a0]">
