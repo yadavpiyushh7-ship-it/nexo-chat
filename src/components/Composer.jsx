@@ -609,7 +609,7 @@ export default function Composer({
   const hasContent = Boolean(text.trim() || imagePreview || pendingAttachment || pendingCodeBlock);
 
   return (
-    <div className="p-2 sm:p-2.5 bg-white dark:bg-[#111b21] border-t border-[#e9edef] dark:border-[#222e35] z-20 transition-colors duration-150 relative">
+    <div className="p-2 sm:p-2.5 bg-white dark:bg-[#111b21] z-20 transition-colors duration-150 relative">
       
       {/* 1. Reply Banner */}
       {replyingTo && (

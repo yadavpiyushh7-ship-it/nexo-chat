@@ -38,8 +38,8 @@ export default function CommunitiesView({ onSelectCommunityGroup }) {
   return (
     <div className="flex-1 h-full flex bg-white dark:bg-[#0b141a] font-sans overflow-hidden">
       {/* Left Communities List */}
-      <div className="w-full md:w-[360px] lg:w-[400px] h-full flex flex-col bg-white dark:bg-[#111b21] border-r border-[#e9edef] dark:border-[#222e35] flex-shrink-0">
-        <div className="h-[60px] px-4 flex items-center justify-between border-b border-[#e9edef] dark:border-[#222e35] bg-white dark:bg-[#111b21] flex-shrink-0 select-none">
+      <div className="w-full md:w-[360px] lg:w-[400px] h-full flex flex-col bg-white dark:bg-[#111b21] border-r border-black/[0.04] dark:border-white/[0.04] flex-shrink-0">
+        <div className="h-[60px] px-4 flex items-center justify-between bg-white dark:bg-[#111b21] flex-shrink-0 select-none">
           {/* Section label in clean regular/medium weight (NOT bold!) */}
           <h2 className="text-[17px] font-medium text-[#111b21] dark:text-white">
             Communities
@@ -53,8 +53,8 @@ export default function CommunitiesView({ onSelectCommunityGroup }) {
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto divide-y divide-[#d1d7db]/20 dark:divide-[#2a3942]/30">
-          <div className="p-3">
+        <div className="flex-1 overflow-y-auto px-2 py-1 space-y-1">
+          <div className="px-2 py-2">
             <p className="text-[12.5px] text-[#667781] dark:text-[#8696a0]">
               Bring members together in topic-based groups, and easily send admin announcements.
             </p>
@@ -67,10 +67,10 @@ export default function CommunitiesView({ onSelectCommunityGroup }) {
               <div
                 key={com.id}
                 onClick={() => setSelectedCommunityId(com.id)}
-                className={`p-4 cursor-pointer transition-all ${
+                className={`p-3.5 rounded-xl cursor-pointer transition-colors ${
                   isSelected
-                    ? 'bg-[#f0f2f5] dark:bg-[#2a3942]'
-                    : 'hover:bg-[#f5f6f6] dark:hover:bg-[#202c33]/50'
+                    ? 'bg-[#F0F2F5] dark:bg-[#2A3942]'
+                    : 'hover:bg-[#F5F6F6] dark:hover:bg-[#202C33]'
                 }`}
               >
                 <div className="flex items-center gap-3 mb-2">
@@ -101,7 +101,7 @@ export default function CommunitiesView({ onSelectCommunityGroup }) {
       <div className="hidden md:flex flex-1 h-full flex-col bg-[#efeae2]/30 dark:bg-[#0b141a]">
         {selectedCommunity ? (
           <div className="flex-1 flex flex-col h-full overflow-hidden">
-            <div className="h-[60px] px-6 bg-[#f0f2f5] dark:bg-[#202c33] border-b border-[#d1d7db]/80 dark:border-[#2a3942]/80 flex items-center justify-between">
+            <div className="h-[60px] px-6 bg-[#f0f2f5]/90 dark:bg-[#202c33]/90 flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <AvatarIcon
                   isGroup

@@ -104,9 +104,9 @@ export default function Sidebar({
   };
 
   return (
-    <aside className="w-full md:w-[360px] lg:w-[390px] h-full flex flex-col bg-white dark:bg-[#111b21] border-r border-[#e9edef] dark:border-[#222e35] select-none flex-shrink-0 transition-colors duration-150">
+    <aside className="w-full md:w-[360px] lg:w-[390px] h-full flex flex-col bg-white dark:bg-[#111b21] border-r border-black/[0.04] dark:border-white/[0.04] select-none flex-shrink-0 transition-colors duration-150">
       {/* 1. Top Header: Clean Nexo Wordmark */}
-      <div className="h-[60px] px-3.5 sm:px-4 flex items-center justify-between border-b border-[#e9edef] dark:border-[#222e35] bg-white dark:bg-[#111b21] flex-shrink-0 relative">
+      <div className="h-[60px] px-3.5 sm:px-4 flex items-center justify-between bg-white dark:bg-[#111b21] flex-shrink-0 relative">
         {viewingArchived ? (
           <div className="flex items-center gap-3">
             <button
@@ -267,7 +267,7 @@ export default function Sidebar({
       </div>
 
       {/* 2. Search & Ask AI Bar (Dialogflow Intent Routing) */}
-      <div className="px-3 pt-2.5 pb-2 border-b border-[#e9edef] dark:border-[#222e35] space-y-2">
+      <div className="px-3 pt-1.5 pb-2 space-y-2">
         <div className="relative flex items-center">
           <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#54656f] dark:text-[#8696a0]" />
           <input
@@ -341,7 +341,7 @@ export default function Sidebar({
 
       {/* 3. Resource Vault Pill (Scheduled pill removed for clean minimal bar) */}
       {!viewingArchived && (
-        <div className="px-3 py-2 border-b border-[#e9edef] dark:border-[#222e35] flex items-center gap-2 bg-white dark:bg-[#111b21]">
+        <div className="px-3 py-1.5 flex items-center gap-2 bg-white dark:bg-[#111b21]">
           {focusMode ? (
             <button
               onClick={() => {
@@ -372,7 +372,7 @@ export default function Sidebar({
             if (statusDraft.trim()) setStudyStatus(statusDraft.trim());
             setShowStudyStatusPopover(false);
           }}
-          className="px-3 py-2.5 bg-[#0055ff]/5 border-b border-[#0055ff]/20 flex items-center gap-2 animate-fadeIn"
+          className="mx-3 mb-1.5 px-3 py-2 rounded-xl bg-[#0055ff]/5 flex items-center gap-2 animate-fadeIn"
         >
           <input
             type="text"
@@ -388,7 +388,7 @@ export default function Sidebar({
 
       {/* 4. Filter Chips (All, Unread, Favorites, Groups) */}
       {!viewingArchived && (
-        <div className="px-3 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar border-b border-[#e9edef] dark:border-[#222e35]">
+        <div className="px-3 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
           {folders.map((folder) => {
             const isActive = activeFolder === folder.id;
             return (
@@ -412,7 +412,7 @@ export default function Sidebar({
       {!viewingArchived && archivedChats.length > 0 && (
         <div
           onClick={() => setViewingArchived(true)}
-          className="flex items-center justify-between px-4 py-3 border-b border-[#d1d7db]/40 dark:border-[#2a3942]/40 hover:bg-[#f5f6f6] dark:hover:bg-[#202c33]/60 cursor-pointer transition-colors"
+          className="flex items-center justify-between mx-2 my-0.5 px-3 py-2.5 rounded-xl hover:bg-[#F5F6F6] dark:hover:bg-[#202C33] cursor-pointer transition-colors"
         >
           <div className="flex items-center gap-3">
             <div className="p-1.5 rounded-full bg-[#f0f2f5] dark:bg-[#202c33] text-[#0055ff]">
@@ -425,7 +425,7 @@ export default function Sidebar({
       )}
 
       {/* 6. Chat List */}
-      <div className="flex-1 overflow-y-auto divide-y divide-[#e9edef]/70 dark:divide-[#222e35] relative pb-16 md:pb-0">
+      <div className="flex-1 overflow-y-auto py-1 space-y-0.5 relative pb-16 md:pb-0">
         {displayChats.length === 0 ? (
           <div className="p-8 h-full flex flex-col items-center justify-center text-center">
             <div className="w-16 h-16 rounded-3xl bg-[#0055ff]/10 text-[#0055ff] flex items-center justify-center mb-3">
@@ -467,10 +467,10 @@ export default function Sidebar({
               <div
                 key={chat.id}
                 onClick={() => onSelectChat(chat.id)}
-                className={`group relative flex items-center gap-3 px-3.5 py-2.5 cursor-pointer transition-all ${
+                className={`group relative flex items-center gap-3 mx-2 my-0.5 px-3 py-2.5 rounded-xl cursor-pointer transition-colors ${
                   isSelected
-                    ? 'bg-[#f0f2f5] dark:bg-[#2a3942]'
-                    : 'hover:bg-[#f5f6f6] dark:hover:bg-[#202c33]/50'
+                    ? 'bg-[#F0F2F5] dark:bg-[#2A3942]'
+                    : 'hover:bg-[#F5F6F6] dark:hover:bg-[#202C33]'
                 } ${isMutedByFocus ? 'opacity-55' : ''}`}
               >
                 <div className="relative flex-shrink-0">
@@ -564,7 +564,7 @@ export default function Sidebar({
                   </div>
 
                   {chat.status === 'pending' && (
-                    <div className="flex items-center gap-2 mt-2 pt-1 border-t border-slate-200/60 dark:border-white/5" onClick={(e) => e.stopPropagation()}>
+                    <div className="flex items-center gap-2 mt-2 pt-1" onClick={(e) => e.stopPropagation()}>
                       <button
                         onClick={() => onAcceptRequest?.(chat.id)}
                         className="px-3 py-1 rounded-lg bg-[#00a884] hover:bg-[#008f6f] text-white text-[12px] font-bold cursor-pointer transition-colors shadow-xs"
@@ -658,7 +658,7 @@ export default function Sidebar({
         )}
 
         {/* Subtle E2EE Footnote below chat list */}
-        <div className="px-4 py-4 flex items-center justify-center gap-1.5 text-[11.5px] text-[#667781] dark:text-[#8696a0] border-t border-[#e9edef]/60 dark:border-[#222e35]">
+        <div className="px-4 py-4 flex items-center justify-center gap-1.5 text-[11.5px] text-[#667781] dark:text-[#8696a0]">
           <Lock className="w-3 h-3 text-[#00a884] flex-shrink-0" />
           <span>
             Your personal messages are{' '}

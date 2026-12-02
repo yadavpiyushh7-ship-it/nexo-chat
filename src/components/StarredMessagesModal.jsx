@@ -91,7 +91,7 @@ export default function StarredMessagesModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs animate-fadeIn font-sans">
       <div className="w-full max-w-xl bg-white dark:bg-[#111b21] rounded-2xl shadow-2xl border border-slate-200 dark:border-white/10 flex flex-col max-h-[88vh] overflow-hidden">
         {/* Header */}
-        <div className="h-[64px] px-5 bg-[#f0f2f5] dark:bg-[#202c33] border-b border-[#d1d7db]/80 dark:border-[#2a3942]/80 flex items-center justify-between flex-shrink-0 gap-2">
+        <div className="h-[64px] px-5 bg-[#f0f2f5] dark:bg-[#202c33] flex items-center justify-between flex-shrink-0 gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="p-2 rounded-xl bg-amber-500/15 text-amber-500 flex-shrink-0">
               <Bookmark className="w-5 h-5 fill-amber-500" />
@@ -126,7 +126,7 @@ export default function StarredMessagesModal({
         </div>
 
         {/* Search & Tag Filter Bar */}
-        <div className="p-3.5 border-b border-[#d1d7db]/50 dark:border-[#2a3942]/50 space-y-2.5 bg-white dark:bg-[#111b21] flex-shrink-0">
+        <div className="px-4 pt-3 pb-2 space-y-2.5 bg-white dark:bg-[#111b21] flex-shrink-0">
           <div className="relative">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#8696a0]" />
             <input
@@ -184,7 +184,7 @@ export default function StarredMessagesModal({
               return (
                 <div
                   key={item.id}
-                  className="p-3.5 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] border border-slate-200/70 dark:border-white/5 space-y-2.5 hover:border-[#0055ff]/30 transition-colors"
+                  className="p-3.5 rounded-2xl bg-[#F5F6F6] dark:bg-[#202C33] hover:bg-[#EFF2F5] dark:hover:bg-[#2A3942]/75 space-y-2.5 transition-colors"
                 >
                   {/* Source & Category Badge */}
                   <div className="flex items-center justify-between gap-2 text-[12px]">
@@ -201,7 +201,7 @@ export default function StarredMessagesModal({
                   </div>
 
                   {/* Body */}
-                  <div className="text-[13.5px] leading-relaxed text-[#111b21] dark:text-[#e9edef] bg-white dark:bg-[#111b21] p-3 rounded-lg border border-[#e9edef] dark:border-[#222e35] whitespace-pre-wrap break-words font-sans select-text cursor-text">
+                  <div className="text-[13.5px] leading-relaxed text-[#111b21] dark:text-[#e9edef] bg-white dark:bg-[#111b21] p-3 rounded-xl whitespace-pre-wrap break-words font-sans select-text cursor-text">
                     {item.text || (item.fileName ? `📎 Attached file: ${item.fileName} (${item.fileSize || ''})` : 'Saved media item')}
                   </div>
 
@@ -259,7 +259,7 @@ export default function StarredMessagesModal({
         </div>
 
         {/* Footer */}
-        <div className="p-3 bg-[#f0f2f5] dark:bg-[#202c33] border-t border-[#d1d7db]/80 dark:border-[#2a3942]/80 flex justify-end">
+        <div className="p-3 bg-[#f0f2f5] dark:bg-[#202c33] flex justify-end">
           <button
             onClick={onClose}
             className="px-4 py-1.5 rounded-xl bg-slate-200 dark:bg-white/10 hover:bg-slate-300 dark:hover:bg-white/20 text-[13px] font-semibold text-[#111b21] dark:text-white cursor-pointer"

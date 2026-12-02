@@ -188,9 +188,9 @@ export default function ContactDetailsDrawer({
   };
 
   return (
-    <aside className="w-full sm:w-[360px] md:w-[390px] h-full bg-white dark:bg-[#111b21] border-l border-[#d1d7db] dark:border-[#222e35] flex flex-col z-20 flex-shrink-0 animate-fadeIn select-none font-sans">
+    <aside className="w-full sm:w-[360px] md:w-[390px] h-full bg-white dark:bg-[#111b21] border-l border-black/[0.04] dark:border-white/[0.04] flex flex-col z-20 flex-shrink-0 animate-fadeIn select-none font-sans">
       {/* Header */}
-      <div className="h-[60px] px-4 bg-[#f0f2f5] dark:bg-[#111b21] border-b border-[#d1d7db]/80 dark:border-[#222e35] flex items-center justify-between flex-shrink-0">
+      <div className="h-[60px] px-4 bg-[#f0f2f5]/90 dark:bg-[#111b21] flex items-center justify-between flex-shrink-0">
         <h3 className="text-[16px] font-bold text-[#111b21] dark:text-[#e9edef]">
           {isGroup ? 'Group Info' : 'Contact Info'}
         </h3>
@@ -204,7 +204,7 @@ export default function ContactDetailsDrawer({
       </div>
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto divide-y divide-[#d1d7db]/40 dark:divide-[#2a3942]/50">
+      <div className="flex-1 overflow-y-auto space-y-2 pb-6">
         {/* Avatar + Name + Member Count / Status */}
         <div className="p-6 flex flex-col items-center text-center relative">
           {isGroup && amAdmin && !isEditingGroup && (

@@ -39,8 +39,8 @@ export default function CallsView({ user, onStartCall, onOpenMeetAndMoM }) {
 
   return (
     <div className="flex-1 h-full flex bg-white dark:bg-[#0b141a] font-sans overflow-hidden">
-      <div className="w-full md:w-[360px] lg:w-[400px] h-full flex flex-col bg-white dark:bg-[#111b21] border-r border-[#e9edef] dark:border-[#222e35] flex-shrink-0">
-        <div className="h-[60px] px-4 flex items-center justify-between border-b border-[#e9edef] dark:border-[#222e35] bg-white dark:bg-[#111b21] flex-shrink-0 select-none">
+      <div className="w-full md:w-[360px] lg:w-[400px] h-full flex flex-col bg-white dark:bg-[#111b21] border-r border-black/[0.04] dark:border-white/[0.04] flex-shrink-0">
+        <div className="h-[60px] px-4 flex items-center justify-between bg-white dark:bg-[#111b21] flex-shrink-0 select-none">
           <h2 className="text-[17px] font-medium text-[#111b21] dark:text-white">
             Mock Interview & Peer Calls
           </h2>
@@ -61,9 +61,9 @@ export default function CallsView({ user, onStartCall, onOpenMeetAndMoM }) {
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto divide-y divide-[#d1d7db]/20 dark:divide-[#2a3942]/30 pb-20 md:pb-4">
+        <div className="flex-1 overflow-y-auto px-2 py-1 space-y-1 pb-20 md:pb-4">
           {/* Prominent Google Meet Top Banner */}
-          <div className="p-3.5 bg-gradient-to-r from-[#0055ff]/10 via-[#00a884]/10 to-emerald-500/10 border-b border-[#0055ff]/20 space-y-2.5">
+          <div className="p-3.5 rounded-2xl bg-gradient-to-r from-[#0055ff]/10 via-[#00a884]/10 to-emerald-500/10 space-y-2.5">
             <div className="flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-xl bg-white dark:bg-[#111b21] border border-black/5 dark:border-white/10 flex items-center justify-center flex-shrink-0 shadow-xs">
                 <NewGoogleMeetIcon className="w-6 h-6" />
@@ -113,7 +113,7 @@ export default function CallsView({ user, onStartCall, onOpenMeetAndMoM }) {
 
           <div
             onClick={handleCreateCallLink}
-            className="flex items-center gap-3.5 p-4 hover:bg-[#f5f6f6] dark:hover:bg-[#202c33]/50 cursor-pointer transition-colors"
+            className="flex items-center gap-3.5 p-3 rounded-xl hover:bg-[#F5F6F6] dark:hover:bg-[#202C33] cursor-pointer transition-colors"
           >
             <div className="w-12 h-12 rounded-full bg-[#0055ff] text-white flex items-center justify-center flex-shrink-0 shadow-sm">
               {copiedLink ? <Check className="w-5 h-5" /> : <Link className="w-5 h-5" />}

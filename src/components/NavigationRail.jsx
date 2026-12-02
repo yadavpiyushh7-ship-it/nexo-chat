@@ -25,7 +25,7 @@ export default function NavigationRail({
   ];
 
   return (
-    <nav className="w-[72px] h-full flex flex-col items-center py-3 bg-[#f0f2f5] dark:bg-[#111b21] border-r border-[#e9edef] dark:border-[#222e35] select-none flex-shrink-0 transition-colors duration-150 z-20 overflow-y-auto no-scrollbar">
+    <nav className="w-[72px] h-full flex flex-col items-center py-3 bg-[#f0f2f5] dark:bg-[#111b21] border-r border-black/[0.04] dark:border-white/[0.04] select-none flex-shrink-0 transition-colors duration-150 z-20 overflow-y-auto no-scrollbar">
       {/* Top: Nexo Logo */}
       <div className="mb-3 flex-shrink-0">
         <button

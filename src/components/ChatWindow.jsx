@@ -460,7 +460,7 @@ export default function ChatWindow({
       className={`flex-1 w-full max-w-full h-full flex flex-col relative transition-colors overflow-hidden overflow-x-hidden ${wallpaperBgClass}`}
     >
       {/* 1. Header */}
-      <header className="h-[60px] px-3 sm:px-4 bg-white dark:bg-[#111b21] border-b border-[#e9edef] dark:border-[#222e35] flex items-center justify-between z-10 flex-shrink-0 select-none">
+      <header className="h-[60px] px-3 sm:px-4 bg-white dark:bg-[#111b21] flex items-center justify-between z-10 flex-shrink-0 select-none">
         <div className="flex items-center gap-2 min-w-0">
           {onBackToList && (
             <button
