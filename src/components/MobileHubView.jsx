@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Briefcase, Code2 } from 'lucide-react';
+import { Briefcase, Code2, ArrowLeft } from 'lucide-react';
 import { YouTubeLecturesIcon } from './WhatsAppIcons';
 import WorkspaceHubView from './WorkspaceHubView';
 import EdTechPrepView from './EdTechPrepView';
@@ -12,6 +12,7 @@ export default function MobileHubView({
   onSaveToVault,
   onShowToast,
   onStartCall,
+  onBackToChats,
   initialSubTab = 'workspace',
   workspaceInitialTab = 'gmail',
 }) {
@@ -22,9 +23,19 @@ export default function MobileHubView({
   }, [initialSubTab]);
 
   return (
-    <div className="flex-1 h-full flex flex-col bg-white dark:bg-[#0b141a] overflow-hidden pb-16 md:pb-0">
+    <div className="flex-1 w-full max-w-full h-[100dvh] flex flex-col bg-white dark:bg-[#0b141a] overflow-hidden overflow-x-hidden pb-[74px] md:pb-0">
       {/* Segmented Hub Switcher (Workspace, Prep Hub, Lectures) */}
       <div className="px-3 py-2.5 bg-white dark:bg-[#111b21] border-b border-[#e9edef] dark:border-[#222e35] flex items-center gap-2 overflow-x-auto no-scrollbar flex-shrink-0 select-none">
+        {onBackToChats && (
+          <button
+            type="button"
+            onClick={onBackToChats}
+            className="md:hidden p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#54656f] dark:text-[#aebac1] cursor-pointer flex-shrink-0"
+            title="Back to Chats"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+        )}
         {[
           { id: 'workspace', label: 'Workspace', icon: Briefcase },
           { id: 'prep', label: 'Prep Hub', icon: Code2 },

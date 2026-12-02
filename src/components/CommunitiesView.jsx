@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { Users, Plus, ChevronRight, MessageSquare } from 'lucide-react';
+import { Users, Plus, ChevronRight, MessageSquare, ArrowLeft } from 'lucide-react';
 import AvatarIcon from './AvatarIcon';
 import { DEFAULT_COMMUNITIES } from '../mockData';
 
-export default function CommunitiesView({ onSelectCommunityGroup }) {
+export default function CommunitiesView({ onSelectCommunityGroup, onBackToChats }) {
   const [communities, setCommunities] = useState(DEFAULT_COMMUNITIES);
   const [selectedCommunityId, setSelectedCommunityId] = useState('com_1');
+  const [showMobileDetail, setShowMobileDetail] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const [comName, setComName] = useState('');
   const [comDesc, setComDesc] = useState('');
@@ -36,14 +37,26 @@ export default function CommunitiesView({ onSelectCommunityGroup }) {
   };
 
   return (
-    <div className="flex-1 h-full flex bg-white dark:bg-[#0b141a] font-sans overflow-hidden">
+    <div className="flex-1 w-full max-w-full h-[100dvh] flex bg-white dark:bg-[#0b141a] font-sans overflow-hidden overflow-x-hidden">
       {/* Left Communities List */}
-      <div className="w-full md:w-[360px] lg:w-[400px] h-full flex flex-col bg-white dark:bg-[#111b21] border-r border-black/[0.04] dark:border-white/[0.04] flex-shrink-0">
+      <div className={`w-full md:w-[360px] lg:w-[400px] h-full flex flex-col bg-white dark:bg-[#111b21] border-r border-black/[0.04] dark:border-white/[0.04] flex-shrink-0 ${showMobileDetail ? 'hidden md:flex' : 'flex'}`}>
         <div className="h-[60px] px-4 flex items-center justify-between bg-white dark:bg-[#111b21] flex-shrink-0 select-none">
-          {/* Section label in clean regular/medium weight (NOT bold!) */}
-          <h2 className="text-[17px] font-medium text-[#111b21] dark:text-white">
-            Communities
-          </h2>
+          <div className="flex items-center gap-2 min-w-0">
+            {onBackToChats && (
+              <button
+                type="button"
+                onClick={onBackToChats}
+                className="md:hidden p-1.5 -ml-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#54656f] dark:text-[#aebac1] cursor-pointer"
+                title="Back to Chats"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+            )}
+            {/* Section label in clean regular/medium weight (NOT bold!) */}
+            <h2 className="text-[17px] font-medium text-[#111b21] dark:text-white truncate">
+              Communities
+            </h2>
+          </div>
           <button
             onClick={() => setIsCreating(true)}
             className="px-3 py-1.5 rounded-full bg-[#00a884] hover:bg-[#008f6f] text-white text-[12.5px] font-semibold flex items-center gap-1 shadow-sm cursor-pointer transition-colors"
@@ -66,7 +79,10 @@ export default function CommunitiesView({ onSelectCommunityGroup }) {
             return (
               <div
                 key={com.id}
-                onClick={() => setSelectedCommunityId(com.id)}
+                onClick={() => {
+                  setSelectedCommunityId(com.id);
+                  setShowMobileDetail(true);
+                }}
                 className={`p-3.5 rounded-xl cursor-pointer transition-colors ${
                   isSelected
                     ? 'bg-[#F0F2F5] dark:bg-[#2A3942]'
@@ -98,11 +114,19 @@ export default function CommunitiesView({ onSelectCommunityGroup }) {
       </div>
 
       {/* Right Stage: Community Details & Sub-groups */}
-      <div className="hidden md:flex flex-1 h-full flex-col bg-[#efeae2]/30 dark:bg-[#0b141a]">
+      <div className={`${showMobileDetail ? 'flex w-full' : 'hidden md:flex'} flex-1 h-full flex-col bg-[#efeae2]/30 dark:bg-[#0b141a] pb-[78px] md:pb-0`}>
         {selectedCommunity ? (
           <div className="flex-1 flex flex-col h-full overflow-hidden">
-            <div className="h-[60px] px-6 bg-[#f0f2f5]/90 dark:bg-[#202c33]/90 flex items-center justify-between">
-              <div className="flex items-center gap-3">
+            <div className="h-[60px] px-4 sm:px-6 bg-[#f0f2f5]/90 dark:bg-[#202c33]/90 flex items-center justify-between">
+              <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setShowMobileDetail(false)}
+                  className="md:hidden p-1.5 -ml-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#54656f] dark:text-[#aebac1] cursor-pointer"
+                  title="Back"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
                 <AvatarIcon
                   isGroup
                   size="sm"

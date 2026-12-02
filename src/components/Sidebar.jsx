@@ -104,7 +104,7 @@ export default function Sidebar({
   };
 
   return (
-    <aside className="w-full md:w-[360px] lg:w-[390px] h-full flex flex-col bg-white dark:bg-[#111b21] border-r border-black/[0.04] dark:border-white/[0.04] select-none flex-shrink-0 transition-colors duration-150">
+    <aside className="w-full max-w-full md:w-[360px] lg:w-[390px] h-full flex flex-col bg-white dark:bg-[#111b21] border-r border-black/[0.04] dark:border-white/[0.04] select-none flex-shrink-0 transition-colors duration-150 overflow-x-hidden">
       {/* 1. Top Header: Clean Nexo Wordmark */}
       <div className="h-[60px] px-3.5 sm:px-4 flex items-center justify-between bg-white dark:bg-[#111b21] flex-shrink-0 relative">
         {viewingArchived ? (
@@ -169,6 +169,23 @@ export default function Sidebar({
             className="hidden md:flex p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#54656f] dark:text-[#aebac1] hover:text-[#0055ff] transition-colors cursor-pointer"
           >
             <SquarePen className="w-4.5 h-4.5" />
+          </button>
+
+          {/* Mobile Circular Profile Avatar Button (Settings & Profile Drawer) */}
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            title="Profile & Settings"
+            aria-label="Profile & Settings"
+            className="md:hidden p-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer flex-shrink-0"
+          >
+            <AvatarIcon
+              size="xs"
+              name={user?.name || 'Piyush Yadav'}
+              avatar={user?.avatar || user?.avatar_url}
+              showOnline
+              online
+            />
           </button>
 
           <div className="relative" ref={headerMenuRef}>
@@ -425,7 +442,7 @@ export default function Sidebar({
       )}
 
       {/* 6. Chat List */}
-      <div className="flex-1 overflow-y-auto py-1 space-y-0.5 relative pb-16 md:pb-0">
+      <div className="flex-1 overflow-y-auto py-1 space-y-0.5 relative pb-24 md:pb-0">
         {displayChats.length === 0 ? (
           <div className="p-8 h-full flex flex-col items-center justify-center text-center">
             <div className="w-16 h-16 rounded-3xl bg-[#0055ff]/10 text-[#0055ff] flex items-center justify-center mb-3">

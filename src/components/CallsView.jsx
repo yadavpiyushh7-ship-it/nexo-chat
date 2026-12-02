@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { Phone, Video, PhoneIncoming, PhoneOutgoing, PhoneMissed, Link, Plus, Check, ExternalLink, FileText } from 'lucide-react';
+import { Phone, Video, PhoneIncoming, PhoneOutgoing, PhoneMissed, Link, Plus, Check, ExternalLink, FileText, ArrowLeft } from 'lucide-react';
 import AvatarIcon from './AvatarIcon';
 import { useGoogleAuth, launchInstantGoogleMeet } from '../lib/googleApis';
 import { NewGoogleMeetIcon } from './WhatsAppIcons';
 
-export default function CallsView({ user, onStartCall, onOpenMeetAndMoM }) {
+export default function CallsView({ user, onStartCall, onOpenMeetAndMoM, onBackToChats }) {
   const { token: googleToken } = useGoogleAuth();
   const [copiedLink, setCopiedLink] = useState(false);
   const [meetNotice, setMeetNotice] = useState('');
@@ -38,12 +38,24 @@ export default function CallsView({ user, onStartCall, onOpenMeetAndMoM }) {
   };
 
   return (
-    <div className="flex-1 h-full flex bg-white dark:bg-[#0b141a] font-sans overflow-hidden">
+    <div className="flex-1 w-full max-w-full h-[100dvh] flex bg-white dark:bg-[#0b141a] font-sans overflow-hidden overflow-x-hidden">
       <div className="w-full md:w-[360px] lg:w-[400px] h-full flex flex-col bg-white dark:bg-[#111b21] border-r border-black/[0.04] dark:border-white/[0.04] flex-shrink-0">
         <div className="h-[60px] px-4 flex items-center justify-between bg-white dark:bg-[#111b21] flex-shrink-0 select-none">
-          <h2 className="text-[17px] font-medium text-[#111b21] dark:text-white">
-            Mock Interview & Peer Calls
-          </h2>
+          <div className="flex items-center gap-2 min-w-0">
+            {onBackToChats && (
+              <button
+                type="button"
+                onClick={onBackToChats}
+                className="md:hidden p-1.5 -ml-1 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#54656f] dark:text-[#aebac1] cursor-pointer"
+                title="Back to Chats"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+            )}
+            <h2 className="text-[17px] font-medium text-[#111b21] dark:text-white truncate">
+              Mock Interview & Peer Calls
+            </h2>
+          </div>
           <button
             onClick={() => {
               onStartCall({

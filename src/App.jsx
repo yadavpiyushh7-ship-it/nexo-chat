@@ -25,7 +25,8 @@ import AvatarIcon from './components/AvatarIcon';
 const AvatarStudio = lazy(() => import('./components/AvatarStudio'));
 import ErrorBoundary from './components/ErrorBoundary';
 import { AcceptCallIcon, EndCallIcon } from './components/CallIcons';
-import { Plus, CheckCircle2, X, Phone, PhoneOff, Video, Laptop, ShieldCheck, UserPlus, Loader2, Bell } from 'lucide-react';
+import { Plus, CheckCircle2, X, Phone, PhoneOff, Video, Laptop, ShieldCheck, UserPlus, Loader2, Bell, MessageSquarePlus } from 'lucide-react';
+import { getChatLastMessageTimeMs } from './utils/dateFormatters';
 import {
   INITIAL_ARCHIVED,
   INITIAL_FOLDERS,
@@ -94,6 +95,27 @@ function getOrCreateBrowserUserId() {
   } catch {
     return `${Date.now()}`;
   }
+}
+
+function detectDeviceLabel() {
+  if (typeof navigator === 'undefined') return 'Web Browser';
+  const ua = navigator.userAgent || '';
+  const isAndroid = /Android/i.test(ua);
+  const isIOS = /iPhone|iPad|iPod/i.test(ua);
+  const isEdge = /Edg\//i.test(ua);
+  const isFirefox = /Firefox\//i.test(ua);
+  const isChrome = /Chrome|CriOS/i.test(ua) && !isEdge;
+  const isSafari = /Safari/i.test(ua) && !isChrome && !isEdge && !isAndroid;
+
+  if (isAndroid && isChrome) return 'Android Chrome';
+  if (isAndroid) return 'Android Browser';
+  if (isIOS && isSafari) return 'iOS Safari';
+  if (isIOS && isChrome) return 'iOS Chrome';
+  if (isIOS) return 'iOS Browser';
+  if (isEdge) return 'Desktop Edge';
+  if (isFirefox) return 'Desktop Firefox';
+  if (isChrome) return 'Desktop Chrome';
+  return 'Web Browser';
 }
 
 export default function App() {
@@ -423,18 +445,31 @@ export default function App() {
     setIsSettingsOpen(false);
   };
 
-  // Silent Direct Entry for Dynamic QR Pairing (?pair=<pair_id>&host_id=<uid>&host=<username>) & ?connect=<username>
+  // Silent Direct Entry for Dynamic QR Pairing (?pair=... / ?session=... / ?connect=...)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
-    const pairToken = params.get('pair') || params.get('sessionToken') || params.get('link_token') || params.get('pair_session');
+    const pairToken =
+      params.get('pair') ||
+      params.get('session') ||
+      params.get('sessionToken') ||
+      params.get('link_token') ||
+      params.get('pair_session');
     const hostHandleParam = params.get('host') || params.get('username') || '';
     const hostIdParam = params.get('host_id') || params.get('userId') || '';
     const connectParam = params.get('connect');
 
+    const adaptResponsiveMode = () => {
+      if (window.innerWidth < 768) {
+        setIsSettingsOpen(false);
+      }
+    };
+    window.addEventListener('resize', adaptResponsiveMode);
+
     if (pairToken) {
-      const ua = navigator.userAgent;
-      const isMobile = /Android|iPhone|iPad|iPod/i.test(ua);
+      const ua = navigator.userAgent || '';
+      const isMobile = /Android|iPhone|iPad|iPod/i.test(ua) || window.innerWidth < 768;
+      const deviceLabel = detectDeviceLabel();
       const myDeviceId = localStorage.getItem('nexo_linked_device_id') || `dev_${Date.now()}`;
       try {
         localStorage.setItem('nexo_linked_device_id', myDeviceId);
@@ -450,10 +485,85 @@ export default function App() {
               host_id: hostIdParam,
               host_username: hostHandleParam,
               device_id: myDeviceId,
+              device_label: deviceLabel,
             })
+          );
+          const devicesKey = `nexo_linked_devices_${scopedKey}`;
+          const prevDevs = JSON.parse(localStorage.getItem(devicesKey) || '[]');
+          const selfPaired = {
+            id: myDeviceId,
+            pairId: pairToken,
+            hostId: hostIdParam || scopedKey,
+            os: deviceLabel,
+            isCurrent: false,
+            status: 'Active now',
+            location: 'Synced via QR Scan',
+            isMobile,
+            lastActive: 'Just now',
+          };
+          localStorage.setItem(
+            devicesKey,
+            JSON.stringify([selfPaired, ...prevDevs.filter((d) => d.id !== myDeviceId)])
           );
         }
       } catch {}
+
+      // Hydrate full host profile (display name, @username, avatar, theme) & chats immediately from Supabase
+      (async () => {
+        try {
+          let hostProfile = null;
+          if (hostIdParam && isValidUUID(hostIdParam)) {
+            const { data } = await supabase
+              .from('profiles')
+              .select('id, username, full_name, avatar_url, mood')
+              .eq('id', hostIdParam)
+              .limit(1);
+            hostProfile = data?.[0] || null;
+          } else if (hostHandleParam) {
+            const cleanH = hostHandleParam.startsWith('@') ? hostHandleParam : `@${hostHandleParam}`;
+            const { data } = await supabase
+              .from('profiles')
+              .select('id, username, full_name, avatar_url, mood')
+              .ilike('username', cleanH)
+              .limit(1);
+            hostProfile = data?.[0] || null;
+          }
+
+          if (hostProfile) {
+            const resolvedAvatar = hostProfile.avatar_url || null;
+            const hydratedUser = {
+              ...userRef.current,
+              id: hostProfile.id || userRef.current?.id,
+              name: hostProfile.full_name || userRef.current?.name || 'Piyush Yadav',
+              username: hostProfile.username || hostHandleParam || userRef.current?.username,
+              avatar: resolvedAvatar,
+              avatar_url: resolvedAvatar,
+              mood: hostProfile.mood || userRef.current?.mood,
+            };
+            setUser(hydratedUser);
+            try {
+              if (hostProfile.id) localStorage.setItem('nexo_user_id', hostProfile.id);
+              localStorage.setItem('nexo_user', JSON.stringify(hydratedUser));
+              localStorage.setItem('nexo_user_profile', JSON.stringify(hydratedUser));
+              const savedTheme = localStorage.getItem('nexo_bubble_theme');
+              const savedWp = localStorage.getItem('nexo_chat_wallpaper');
+              if (savedTheme || savedWp) applyThemePreferences(savedTheme || 'emerald_green', savedWp || 'whatsapp_doodle');
+            } catch {}
+
+            if (hostProfile.id && isValidUUID(hostProfile.id)) {
+              const { data: msgRows } = await supabase
+                .from('messages')
+                .select('*')
+                .or(`sender_id.eq.${hostProfile.id},receiver_id.eq.${hostProfile.id}`)
+                .order('created_at', { ascending: true })
+                .limit(200);
+              if (Array.isArray(msgRows) && msgRows.length > 0) {
+                msgRows.forEach((row) => handleIncomingMessageRecord(row, { isHistorical: true }));
+              }
+            }
+          }
+        } catch {}
+      })();
 
       try {
         const pairPayload = {
@@ -463,7 +573,7 @@ export default function App() {
           host_id: hostIdParam,
           host_username: hostHandleParam,
           device_id: myDeviceId,
-          device_label: isMobile ? 'Mobile Browser • Linked' : 'Web Browser • Linked',
+          device_label: deviceLabel,
           isMobile,
           linked_at: new Date().toISOString(),
         };
@@ -508,7 +618,7 @@ export default function App() {
                 deviceInfo: {
                   id: myDeviceId,
                   linkToken: pairToken,
-                  os: 'Mobile Browser • Linked',
+                  os: deviceLabel,
                   location: 'Synced via Realtime QR',
                   isMobile,
                 },
@@ -521,7 +631,7 @@ export default function App() {
 
       setActiveNavTab('chats');
       setMobilePane('list');
-      window.history.replaceState({}, document.title, window.location.pathname);
+      window.history.replaceState({}, '', '/');
     }
 
     if (connectParam) {
@@ -575,8 +685,12 @@ export default function App() {
           }
         });
 
-      window.history.replaceState({}, document.title, window.location.pathname);
+      window.history.replaceState({}, '', '/');
     }
+
+    return () => {
+      window.removeEventListener('resize', adaptResponsiveMode);
+    };
   }, []);
 
   // Real-Time Multi-Device Sync & Remote Logout Listener ("nexo-device-sync")
@@ -1655,6 +1769,8 @@ export default function App() {
               messages: c.messages.map((m) => (m.id === formattedMsg.id ? { ...m, ...formattedMsg } : m)),
             };
           }
+          const nextMsgs = [...c.messages, formattedMsg];
+          const incomingMs = new Date(formattedMsg.created_at || Date.now()).getTime() || Date.now();
           return {
             ...c,
             dmRoomId: c.dmRoomId || expectedDmRoomId || undefined,
@@ -1662,8 +1778,9 @@ export default function App() {
             handle: nextHandle,
             avatar: nextAvatar,
             e2eePubJwk: nextPubJwk,
+            lastMessageTimeMs: Math.max(Number(c.lastMessageTimeMs || 0), incomingMs),
             unreadCount: (isIncomingForMe && !isCurrentlyOpen && !isHistoricalSync) ? (c.unreadCount || 0) + 1 : c.unreadCount,
-            messages: [...c.messages, formattedMsg],
+            messages: nextMsgs,
           };
         });
       }
@@ -1985,7 +2102,8 @@ export default function App() {
       .sort((a, b) => {
         const aPin = pinnedChatIds.includes(a.id) ? 1 : 0;
         const bPin = pinnedChatIds.includes(b.id) ? 1 : 0;
-        return bPin - aPin;
+        if (aPin !== bPin) return bPin - aPin;
+        return getChatLastMessageTimeMs(b) - getChatLastMessageTimeMs(a);
       });
   }, [chats, searchQuery, activeFolder, focusMode, pinnedChatIds]);
 
@@ -3059,8 +3177,17 @@ export default function App() {
       read: true,
     };
 
+    const msgMs = new Date(nowIso).getTime() || Date.now();
     setChats((prev) =>
-      prev.map((c) => (c.id === targetChatId ? { ...c, messages: [...c.messages, newMsg] } : c))
+      prev.map((c) =>
+        c.id === targetChatId
+          ? {
+              ...c,
+              lastMessageTimeMs: Math.max(Number(c.lastMessageTimeMs || 0), msgMs),
+              messages: [...c.messages, newMsg],
+            }
+          : c
+      )
     );
 
     // Client-side E2EE + Structured Image/File/Chunk Envelopes + Deterministic DM / Group Routing
@@ -3439,10 +3566,16 @@ export default function App() {
           read: activeChatIdRef.current === 'bot_nexo_ai',
         };
 
+        const botMs = new Date(botReplyIso).getTime() || Date.now();
         setChats((current) =>
           current.map((c) =>
             c.id === 'bot_nexo_ai'
-              ? { ...c, typing: false, messages: [...c.messages, botMsg] }
+              ? {
+                  ...c,
+                  typing: false,
+                  lastMessageTimeMs: Math.max(Number(c.lastMessageTimeMs || 0), botMs),
+                  messages: [...c.messages, botMsg],
+                }
               : c
           )
         );
@@ -3472,9 +3605,16 @@ export default function App() {
           time: new Date(botReplyIso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true }).toLowerCase(),
           read: activeChatIdRef.current === 'chat_placement_bot',
         };
+        const dfMs = new Date(botReplyIso).getTime() || Date.now();
         setChats((current) =>
           current.map((c) =>
-            c.id === 'chat_placement_bot' ? { ...c, messages: [...c.messages, botMsg] } : c
+            c.id === 'chat_placement_bot'
+              ? {
+                  ...c,
+                  lastMessageTimeMs: Math.max(Number(c.lastMessageTimeMs || 0), dfMs),
+                  messages: [...c.messages, botMsg],
+                }
+              : c
           )
         );
       });
@@ -3590,7 +3730,7 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-[100dvh] w-screen overflow-x-hidden overflow-y-hidden bg-white dark:bg-[#0b141a] text-[#111b21] dark:text-[#e9edef] font-sans pb-[env(safe-area-inset-bottom)]">
+    <div className="flex h-[100dvh] w-full max-w-full overflow-x-hidden overflow-y-hidden bg-white dark:bg-[#0b141a] text-[#111b21] dark:text-[#e9edef] font-sans pb-[env(safe-area-inset-bottom)]">
       {/* 1. Desktop Navigation Rail (>= 768px) */}
       <div className="hidden md:flex h-full flex-shrink-0">
         <NavigationRail
@@ -3608,8 +3748,8 @@ export default function App() {
 
       {/* 2. Main Workspace Layout */}
       {isSettingsOpen ? (
-        <div className="flex-1 h-full flex">
-          <div className="w-full md:w-[380px] lg:w-[410px] h-full flex-shrink-0">
+        <div className="flex-1 w-full max-w-full h-[100dvh] flex overflow-x-hidden">
+          <div className="w-full max-w-full md:w-[380px] lg:w-[410px] h-full flex-shrink-0 overflow-x-hidden">
             <SettingsDrawer
               user={user}
               chats={chats}
@@ -3645,11 +3785,19 @@ export default function App() {
           onSaveToVault={handleSaveSummaryToVault}
           onShowToast={showToast}
           onStartCall={(callData) => setActiveCall(callData)}
+          onBackToChats={() => {
+            setActiveNavTab('chats');
+            setMobilePane('list');
+          }}
           initialSubTab={hubSubTab}
           workspaceInitialTab={workspaceInitialTab}
         />
       ) : activeNavTab === 'communities' ? (
         <CommunitiesView
+          onBackToChats={() => {
+            setActiveNavTab('chats');
+            setMobilePane('list');
+          }}
           onSelectCommunityGroup={(groupName) => {
             handleStartChatWith({
               name: groupName,
@@ -3664,6 +3812,10 @@ export default function App() {
           user={user}
           onStartCall={(callData) => setActiveCall(callData)}
           onOpenMeetAndMoM={() => openHubTab('workspace', 'meet')}
+          onBackToChats={() => {
+            setActiveNavTab('chats');
+            setMobilePane('list');
+          }}
         />
       ) : activeNavTab === 'workspace' ? (
         <WorkspaceHubView
@@ -3673,6 +3825,10 @@ export default function App() {
           onSaveToVault={handleSaveSummaryToVault}
           onShowToast={showToast}
           onStartCall={(callData) => setActiveCall(callData)}
+          onBackToChats={() => {
+            setActiveNavTab('chats');
+            setMobilePane('list');
+          }}
           initialTab={workspaceInitialTab}
         />
       ) : activeNavTab === 'prep' ? (
@@ -3681,6 +3837,10 @@ export default function App() {
           onSendMessageToChat={sendMessageToChat}
           onSaveToVault={handleSaveSummaryToVault}
           onShowToast={showToast}
+          onBackToChats={() => {
+            setActiveNavTab('chats');
+            setMobilePane('list');
+          }}
         />
       ) : activeNavTab === 'youtube' ? (
         <YouTubeHubView
@@ -3688,6 +3848,10 @@ export default function App() {
           onSendMessageToChat={sendMessageToChat}
           onSaveToVault={handleSaveSummaryToVault}
           onShowToast={showToast}
+          onBackToChats={() => {
+            setActiveNavTab('chats');
+            setMobilePane('list');
+          }}
         />
       ) : (
         <div className="flex-1 h-full flex overflow-hidden relative">
@@ -3748,14 +3912,16 @@ export default function App() {
             />
           </div>
 
-          {/* Mobile Floating Action Button */}
+          {/* WhatsApp-Style Large Mobile "New Chat" Floating Action Button */}
           {mobilePane !== 'chat' && (
             <button
+              type="button"
               onClick={() => setIsNewChatOpen(true)}
-              title="Message peer by @username"
-              className="md:hidden fixed bottom-[76px] right-4 z-40 w-13 h-13 rounded-2xl bg-[#25d366] hover:bg-[#20ba5a] text-[#111b21] shadow-lg flex items-center justify-center cursor-pointer active:scale-95 transition-all"
+              title="New Chat / Invite Friend"
+              aria-label="New Chat"
+              className="md:hidden fixed bottom-24 right-4 z-30 w-14 h-14 rounded-2xl bg-[#1DAA61] hover:bg-[#199656] text-white shadow-xl flex items-center justify-center cursor-pointer active:scale-95 transition-all"
             >
-              <Plus className="w-6 h-6 stroke-[2.5]" />
+              <MessageSquarePlus className="w-7 h-7" />
             </button>
           )}
 

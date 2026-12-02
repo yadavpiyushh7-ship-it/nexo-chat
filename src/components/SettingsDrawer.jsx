@@ -498,7 +498,7 @@ function SettingsDrawer({
   );
 
   return (
-    <div className="w-full h-full flex flex-col bg-white dark:bg-[#111b21] border-r border-black/[0.04] dark:border-white/[0.04] select-none transition-colors animate-fadeIn overflow-hidden font-sans">
+    <div className="w-full max-w-full h-full flex flex-col bg-white dark:bg-[#111b21] border-r border-black/[0.04] dark:border-white/[0.04] select-none transition-colors animate-fadeIn overflow-hidden overflow-x-hidden font-sans">
       
       {/* ============================================================== */}
       {/* 1. MAIN SETTINGS VIEW                                          */}
@@ -613,19 +613,19 @@ function SettingsDrawer({
                     <div className="p-2 rounded-xl bg-[#f0f2f5] dark:bg-[#202c33] text-[#54656f] dark:text-[#aebac1] group-hover:text-[#00a884] transition-colors">
                       <Icon className="w-5 h-5" />
                     </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[14.5px] font-medium text-[#111b21] dark:text-[#e9edef]">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[14.5px] font-medium text-[#111b21] dark:text-[#e9edef] break-words whitespace-normal">
                           {item.label}
                         </span>
                         {item.badge && (
-                          <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-[#00a884]/15 text-[#00a884]">
+                          <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-[#00a884]/15 text-[#00a884] flex-shrink-0">
                             {item.badge}
                           </span>
                         )}
                       </div>
                       {item.desc && (
-                        <p className="text-[12px] text-[#667781] dark:text-[#8696a0] truncate">
+                        <p className="text-[12px] text-[#667781] dark:text-[#8696a0] break-words whitespace-normal">
                           {item.desc}
                         </p>
                       )}

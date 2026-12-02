@@ -107,9 +107,34 @@ export function getMessageDividerInfo(msg, todayLabel = 'Today', nowDate = new D
 }
 
 /**
+ * Extract numeric Unix millisecond timestamp from a message object.
+ */
+export function getMessageTimeMs(msg) {
+  if (!msg) return 0;
+  const resolved = resolveMessageDate(msg);
+  if (resolved && !Number.isNaN(resolved.getTime())) {
+    return resolved.getTime();
+  }
+  return 0;
+}
+
+/**
+ * Compute full millisecond activity timestamp for a chat object (for true chronological sorting).
+ */
+export function getChatLastMessageTimeMs(chat) {
+  if (!chat) return 0;
+  const msgs = Array.isArray(chat.messages) ? chat.messages : [];
+  const lastMsg = msgs.length > 0 ? msgs[msgs.length - 1] : null;
+  const lastMs = getMessageTimeMs(lastMsg);
+  const storedMs = Number(chat.lastMessageTimeMs || 0);
+  return Math.max(storedMs, lastMs);
+}
+
+/**
  * Format left chat-list timestamp:
- * - Today -> "hh:mm am/pm"
+ * - Today -> "h:mm am/pm"
  * - Yesterday -> "Yesterday"
+ * - Within last 7 days (2..6 days ago) -> Weekday name ("Monday", "Tuesday", ...)
  * - Older -> "DD/MM/YYYY"
  */
 export function formatSidebarTimestamp(msg, nowDate = new Date()) {
@@ -122,13 +147,17 @@ export function formatSidebarTimestamp(msg, nowDate = new Date()) {
   const diffDays = getCalendarDayDiff(resolved, nowDate);
   if (diffDays === 0) {
     return (
-      msg.time ||
       resolved
         .toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true })
-        .toLowerCase()
+        .toLowerCase() ||
+      msg.time ||
+      ''
     );
   }
   if (diffDays === 1) return 'Yesterday';
+  if (diffDays >= 2 && diffDays <= 6) {
+    return resolved.toLocaleDateString('en-US', { weekday: 'long' });
+  }
   return `${PAD2(resolved.getDate())}/${PAD2(resolved.getMonth() + 1)}/${resolved.getFullYear()}`;
 }
 

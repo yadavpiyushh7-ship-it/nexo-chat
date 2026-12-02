@@ -28,6 +28,7 @@ import {
   File as DraftIcon,
   ChevronLeft,
   ChevronRight,
+  ArrowLeft,
   Forward,
   Settings,
   HelpCircle,
@@ -210,6 +211,7 @@ export default function WorkspaceHubView({
   onSaveToVault,
   onShowToast,
   onStartCall,
+  onBackToChats,
   initialTab = 'gmail',
 }) {
   const [activeTab, setActiveTab] = useState(initialTab); // 'gmail' | 'meet'
@@ -962,12 +964,22 @@ export default function WorkspaceHubView({
     <div
       id="nexo-workspace-root"
       data-workspace-tab={activeTab}
-      className="flex-1 h-full flex flex-col bg-[#F6F8FC] dark:bg-[#0b141a] overflow-hidden"
+      className="flex-1 w-full max-w-full h-full flex flex-col bg-[#F6F8FC] dark:bg-[#0b141a] overflow-hidden overflow-x-hidden"
     >
       {/* Top Bar: Material 3 Gmail Header when activeTab === 'gmail', or Authentic Google Meet Header */}
-      <div className="min-h-[64px] px-4 sm:px-5 py-2 bg-[#F6F8FC] dark:bg-[#111b21] border-b border-[#E0E0E0]/80 dark:border-[#222e35] flex flex-wrap items-center justify-between gap-3 flex-shrink-0">
+      <div className="min-h-[64px] px-3 sm:px-5 py-2 bg-[#F6F8FC] dark:bg-[#111b21] border-b border-[#E0E0E0]/80 dark:border-[#222e35] flex flex-wrap items-center justify-between gap-2.5 flex-shrink-0">
         {/* Left Column: New Gradient Gmail / Google Meet Emblem + Mode Switcher */}
-        <div className="flex items-center gap-3.5 min-w-0">
+        <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
+          {onBackToChats && (
+            <button
+              type="button"
+              onClick={onBackToChats}
+              className="md:hidden p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#444746] dark:text-[#aebac1] cursor-pointer flex-shrink-0"
+              title="Back to Chats"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+          )}
           {activeTab === 'gmail' ? (
             <div className="flex items-center gap-2 pr-1">
               <NewGmailIcon className="w-7 h-7 flex-shrink-0" />

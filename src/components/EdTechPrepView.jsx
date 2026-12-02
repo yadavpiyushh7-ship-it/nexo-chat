@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Code2, Trophy, Share2, BookmarkPlus, ExternalLink, Flame, Building2, FileSpreadsheet, Loader2 } from 'lucide-react';
+import { Code2, Trophy, Share2, BookmarkPlus, ExternalLink, Flame, Building2, FileSpreadsheet, Loader2, ArrowLeft } from 'lucide-react';
 import { useGoogleAuth, exportTrackerToGoogleSheets, downloadSpreadsheetCsvFallback } from '../lib/googleApis';
 
 const DAILY_CHALLENGE = {
@@ -239,7 +239,7 @@ const CODING_PLATFORMS = [
   },
 ];
 
-export default function EdTechPrepView({ chats = [], onSendMessageToChat, onSaveToVault, onShowToast }) {
+export default function EdTechPrepView({ chats = [], onSendMessageToChat, onSaveToVault, onShowToast, onBackToChats }) {
   const { token: googleToken, signIn: signInGoogle } = useGoogleAuth();
   const [companyFilter, setCompanyFilter] = useState('All');
   const [targetChatId, setTargetChatId] = useState(chats[0]?.id || 'chat_dsa_squad');
@@ -310,11 +310,21 @@ export default function EdTechPrepView({ chats = [], onSendMessageToChat, onSave
   };
 
   return (
-    <div className="flex-1 h-full flex flex-col bg-white dark:bg-[#0b141a] font-sans overflow-hidden">
+    <div className="flex-1 w-full max-w-full h-full flex flex-col bg-white dark:bg-[#0b141a] font-sans overflow-hidden overflow-x-hidden">
       {/* Header */}
-      <div className="h-[64px] px-4 sm:px-6 bg-white dark:bg-[#111b21] border-b border-[#e9edef] dark:border-[#222e35] flex items-center justify-between flex-shrink-0 gap-3">
+      <div className="min-h-[64px] px-3 sm:px-6 py-2 bg-white dark:bg-[#111b21] border-b border-[#e9edef] dark:border-[#222e35] flex flex-wrap items-center justify-between flex-shrink-0 gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="p-2 rounded-xl bg-[#0055ff] text-white">
+          {onBackToChats && (
+            <button
+              type="button"
+              onClick={onBackToChats}
+              className="md:hidden p-1.5 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#54656f] dark:text-[#aebac1] cursor-pointer flex-shrink-0"
+              title="Back to Chats"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+          )}
+          <div className="p-2 rounded-xl bg-[#0055ff] text-white flex-shrink-0">
             <Code2 className="w-5 h-5" />
           </div>
           <div className="min-w-0">

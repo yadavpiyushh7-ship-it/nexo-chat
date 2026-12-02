@@ -462,12 +462,12 @@ export function ConnectedDevicesPanel({
 
       {!isLinking ? (
         <>
-          <div className="flex flex-col items-center justify-center p-4 bg-[#f0f2f5] dark:bg-[#182229] rounded-2xl">
-            <div className="w-56 rounded-2xl bg-white dark:bg-[#111b21] shadow-md overflow-hidden mb-3">
+          <div className="flex flex-col items-center justify-center p-4 bg-[#f0f2f5] dark:bg-[#182229] rounded-2xl w-full max-w-full overflow-hidden">
+            <div className="w-full max-w-[224px] rounded-2xl bg-white dark:bg-[#111b21] shadow-md overflow-hidden mb-3">
               <div className="px-2.5 py-1.5 bg-[#f0f2f5] dark:bg-[#202c33] flex items-center justify-between">
-                <div className="w-3.5 h-3.5 rounded-full bg-[#00a884]" />
-                <span className="text-[9.5px] font-bold text-[#111b21] dark:text-white">Nexo Mobile Preview</span>
-                <div className="flex gap-1">
+                <div className="w-3.5 h-3.5 rounded-full bg-[#00a884] flex-shrink-0" />
+                <span className="text-[9.5px] font-bold text-[#111b21] dark:text-white truncate px-1">Nexo Mobile Preview</span>
+                <div className="flex gap-1 flex-shrink-0">
                   <span className="w-2 h-2 rounded-full bg-[#8696a0]/50" />
                   <span className="w-2 h-2 rounded-full bg-[#8696a0]/50" />
                 </div>
@@ -483,11 +483,11 @@ export function ConnectedDevicesPanel({
                   <span className="px-1.5 py-0.5 rounded-full bg-[#f0f2f5] dark:bg-[#202c33] text-[#8696a0] text-[7.5px]">Groups</span>
                 </div>
                 <div className="flex items-center justify-between px-1 py-0.5">
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-4 h-4 rounded-full bg-[#00a884]/20" />
-                    <span className="text-[8.5px] font-semibold text-[#111b21] dark:text-white">Placement Cell</span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="w-4 h-4 rounded-full bg-[#00a884]/20 flex-shrink-0" />
+                    <span className="text-[8.5px] font-semibold text-[#111b21] dark:text-white truncate">Placement Cell</span>
                   </div>
-                  <span className="text-[7.5px] text-[#00a884] font-numeric font-bold">9:10 am</span>
+                  <span className="text-[7.5px] text-[#00a884] font-numeric font-bold flex-shrink-0">9:10 am</span>
                 </div>
               </div>
               <div className="px-2 py-1 bg-[#f0f2f5] dark:bg-[#202c33] flex justify-around text-[7.5px] font-semibold text-[#54656f] dark:text-[#8696a0]">
@@ -498,10 +498,10 @@ export function ConnectedDevicesPanel({
               </div>
             </div>
 
-            <h4 className="text-[15.5px] font-bold text-[#111b21] dark:text-white mt-1">
+            <h4 className="text-[15.5px] font-bold text-[#111b21] dark:text-white mt-1 text-center break-words whitespace-normal">
               Use Nexo on Web & Mobile
             </h4>
-            <p className="text-[12.5px] text-[#667781] dark:text-[#8696a0] text-center max-w-sm mt-0.5">
+            <p className="text-[12.5px] text-[#667781] dark:text-[#8696a0] text-center max-w-full sm:max-w-sm mt-0.5 break-words whitespace-normal">
               Realtime end-to-end encrypted device syncing over Supabase Realtime channels.
             </p>
           </div>
@@ -601,7 +601,7 @@ export function ConnectedDevicesPanel({
             </p>
           </div>
 
-          <div className="p-4 bg-white rounded-2xl shadow-lg flex items-center justify-center min-w-[252px] min-h-[252px]">
+          <div className="p-4 bg-white rounded-2xl shadow-lg flex items-center justify-center w-full max-w-[252px] min-h-[240px]">
             <ErrorBoundary compact title="QR Code" onReset={() => setIsLinking(false)}>
               <SafeQrDisplay qrUrl={pairUrl} qrSrc={activeQrSrc} />
             </ErrorBoundary>
