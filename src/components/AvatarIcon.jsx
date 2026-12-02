@@ -39,7 +39,7 @@ export default function AvatarIcon({
 }) {
   const [imgFailed, setImgFailed] = useState(false);
   useEffect(() => {
-    setImgFailed(false);
+    setImgFailed((prev) => (prev ? false : prev));
   }, [avatar]);
 
   const sizeConfig = SIZE_MAP[size] || SIZE_MAP.md;

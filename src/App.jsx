@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
 import { extractNexoAiAttachment } from './utils/nexoAiFileExtractor';
 import NavigationRail from './components/NavigationRail';
 import MobileNavBar from './components/MobileNavBar';
@@ -22,7 +22,7 @@ import EdTechPrepView from './components/EdTechPrepView';
 import YouTubeHubView from './components/YouTubeHubView';
 import AppLockScreen from './components/AppLockScreen';
 import AvatarIcon from './components/AvatarIcon';
-import AvatarStudio from './components/AvatarStudio';
+const AvatarStudio = lazy(() => import('./components/AvatarStudio'));
 import ErrorBoundary from './components/ErrorBoundary';
 import { AcceptCallIcon, EndCallIcon } from './components/CallIcons';
 import { Plus, CheckCircle2, X, Phone, PhoneOff, Video, Laptop, ShieldCheck, UserPlus, Loader2, Bell } from 'lucide-react';
@@ -2549,7 +2549,7 @@ export default function App() {
     handleCancelScheduled(item.id);
   };
 
-  const handleUpdateUser = async (updatedUser) => {
+  const handleUpdateUser = useCallback(async (updatedUser) => {
     const resolvedAvatar = updatedUser.avatar || updatedUser.avatar_url || null;
     const normalizedUser = {
       ...updatedUser,
@@ -2640,7 +2640,7 @@ export default function App() {
           .catch(() => {});
       });
     }
-  };
+  }, []);
 
   // WhatsApp-Style Multi-Select Group Creation + Real-Time Cross-Device Broadcast
   const handleCreateGroup = async ({ name, avatar, members = [] }) => {
@@ -2953,7 +2953,7 @@ export default function App() {
     }
   };
 
-  const handleResetWorkspace = () => {
+  const handleResetWorkspace = useCallback(() => {
     const freshUser = { ...DEFAULT_STUDENT_PROFILE, id: getOrCreateBrowserUserId(), avatar: null, avatar_url: null };
     setUser(freshUser);
     try {
@@ -2971,7 +2971,12 @@ export default function App() {
     setMobilePane('list');
     setActiveChatId(typeof window !== 'undefined' && window.innerWidth >= 768 ? 'chat_placement_cell' : null);
     showToast('Campus Placement workspace reset to defaults.');
-  };
+  }, []);
+
+  const handleCloseSettings = useCallback(() => setIsSettingsOpen(false), []);
+  const handleToggleSettings = useCallback(() => setIsSettingsOpen((prev) => !prev), []);
+  const handleOpenConnectedDevices = useCallback(() => setIsConnectedDevicesOpen(true), []);
+  const handleTriggerAppLock = useCallback(() => setIsAppLocked(true), []);
 
   // Send Message to Any Chat (with "__NEXO_IMG__:" image envelope + Web Crypto AES-GCM-256 E2EE + Supabase sync)
   const sendMessageToChat = async (targetChatId, payload) => {
@@ -3596,7 +3601,7 @@ export default function App() {
           }}
           unreadTotal={totalUnreadCount}
           user={user}
-          onOpenSettings={() => setIsSettingsOpen(!isSettingsOpen)}
+          onOpenSettings={handleToggleSettings}
           isSettingsOpen={isSettingsOpen}
         />
       </div>
@@ -3608,10 +3613,10 @@ export default function App() {
             <SettingsDrawer
               user={user}
               onUpdateUser={handleUpdateUser}
-              onClose={() => setIsSettingsOpen(false)}
+              onClose={handleCloseSettings}
               onLogout={handleResetWorkspace}
-              onOpenConnectedDevices={() => setIsConnectedDevicesOpen(true)}
-              onTriggerAppLock={() => setIsAppLocked(true)}
+              onOpenConnectedDevices={handleOpenConnectedDevices}
+              onTriggerAppLock={handleTriggerAppLock}
               bubbleAccent={bubbleAccent}
               chatWallpaper={chatWallpaper}
               onChangeTheme={handleChangeTheme}
@@ -3859,20 +3864,22 @@ export default function App() {
         onShowToast={showToast}
       />
 
-      <ErrorBoundary compact title="Connected Devices" onReset={() => setIsConnectedDevicesOpen(false)}>
-        <ConnectedDevicesModal
-          isOpen={isConnectedDevicesOpen}
-          onClose={() => setIsConnectedDevicesOpen(false)}
-          user={user}
-          chats={chats}
-          trustedSenderIds={trustedSenderIds}
-          blockedSenderIds={blockedSenderIds}
-          activeTab={activeNavTab}
-          activeChatId={activeChatId}
-          activeChatName={activeChat?.name || ''}
-          draftText={draftText}
-        />
-      </ErrorBoundary>
+      {isConnectedDevicesOpen && (
+        <ErrorBoundary compact title="Connected Devices" onReset={() => setIsConnectedDevicesOpen(false)}>
+          <ConnectedDevicesModal
+            isOpen={isConnectedDevicesOpen}
+            onClose={() => setIsConnectedDevicesOpen(false)}
+            user={user}
+            chats={chats}
+            trustedSenderIds={trustedSenderIds}
+            blockedSenderIds={blockedSenderIds}
+            activeTab={activeNavTab}
+            activeChatId={activeChatId}
+            activeChatName={activeChat?.name || ''}
+            draftText={draftText}
+          />
+        </ErrorBoundary>
+      )}
 
       <DeleteMessageModal
         isOpen={Boolean(deletePrompt)}
@@ -4025,11 +4032,13 @@ export default function App() {
               </div>
             </div>
 
-            <AvatarStudio
-              compact
-              selectedAvatar={joinAvatarDraft}
-              onSelectAvatar={(dataUrl) => setJoinAvatarDraft(dataUrl)}
-            />
+            <Suspense fallback={<div className="p-4 text-center text-xs text-[#8696a0]">Loading avatars...</div>}>
+              <AvatarStudio
+                compact
+                selectedAvatar={joinAvatarDraft}
+                onSelectAvatar={(dataUrl) => setJoinAvatarDraft(dataUrl)}
+              />
+            </Suspense>
 
             <div className="space-y-3">
               <div>

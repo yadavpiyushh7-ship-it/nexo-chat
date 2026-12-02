@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
 import { 
   ArrowLeft, 
   Search, 
@@ -40,12 +40,13 @@ import {
 } from 'lucide-react';
 import { generateQrDataUrl } from '../utils/qrGenerator';
 import AvatarIcon from './AvatarIcon';
-import AvatarStudio from './AvatarStudio';
 import { supabase } from '../lib/supabase';
 import { BUBBLE_ACCENTS, CHAT_WALLPAPERS } from '../lib/themeUtils';
 import { GLOBAL_LANGUAGES, INDIAN_LANGUAGES, useLanguage } from '../contexts/LanguageContext';
 
-export default function SettingsDrawer({
+const AvatarStudio = lazy(() => import('./AvatarStudio'));
+
+function SettingsDrawer({
   user,
   onUpdateUser,
   onClose,
@@ -71,26 +72,35 @@ export default function SettingsDrawer({
   const [editMood, setEditMood] = useState(mood);
   const [editAvatar, setEditAvatar] = useState(user?.avatar || null);
   const [profileSuccessToast, setProfileSuccessToast] = useState('');
-  const [contactQrDataUrl, setContactQrDataUrl] = useState('');
   const profileFileInputRef = useRef(null);
 
-  useEffect(() => {
-    if (currentView !== 'qr') return;
-    try {
-      const qrTarget = `${typeof window !== 'undefined' ? window.location.origin : 'https://nexo.chat'}/?contact=${encodeURIComponent(user?.username || '@piyush_dev')}`;
-      setContactQrDataUrl(generateQrDataUrl(qrTarget, { width: 190, darkColor: '#111B21', lightColor: '#FFFFFF' }));
-    } catch {}
-  }, [currentView, user?.username]);
+  const userId = user?.id || '';
+  const userName = user?.name || 'Piyush Yadav';
+  const userUsername = user?.username || '@piyush_dev';
+  const userAvatar = user?.avatar || null;
+  const userMood = user?.mood || '';
 
-  // Sync edits when user prop changes
-  useEffect(() => {
-    if (user) {
-      setEditName(user.name || 'Piyush Yadav');
-      setEditUsername(user.username || '@piyush_dev');
-      setEditAvatar(user.avatar || null);
-      if (user.mood) setMood(user.mood);
+  // Lazy-compute QR Code ONLY when the user opens My QR Code
+  const contactQrDataUrl = useMemo(() => {
+    if (currentView !== 'my_qr') return '';
+    try {
+      const origin = typeof window !== 'undefined' ? window.location.origin : 'https://nexo.chat';
+      const qrTarget = `${origin}/?contact=${encodeURIComponent(userUsername)}`;
+      return generateQrDataUrl(qrTarget, { width: 190, darkColor: '#111B21', lightColor: '#FFFFFF' });
+    } catch {
+      return '';
     }
-  }, [user]);
+  }, [currentView, userUsername]);
+
+  // Sync edits only when primitive profile fields actually change
+  useEffect(() => {
+    setEditName((prev) => (prev === userName ? prev : userName));
+    setEditUsername((prev) => (prev === userUsername ? prev : userUsername));
+    setEditAvatar((prev) => (prev === userAvatar ? prev : userAvatar));
+    if (userMood) {
+      setMood((prev) => (prev === userMood ? prev : userMood));
+    }
+  }, [userId, userName, userUsername, userAvatar, userMood]);
 
   // Privacy Settings State with Persistent Defaults
   const [lastSeen, setLastSeen] = useState(() => localStorage.getItem('nexo_privacy_last_seen') || 'Nobody');
@@ -135,15 +145,16 @@ export default function SettingsDrawer({
   const [showPreviews, setShowPreviews] = useState(true);
   const [soundAlerts, setSoundAlerts] = useState(true);
 
-  // Storage State with dynamic computation
-  const [storageStats, setStorageStats] = useState({
-    chatCache: '12.4 KB',
-    mediaPhotos: '28.6 KB',
-    totalUsed: '41.0 KB'
-  });
+  // Storage State computed lazily ONLY when Storage sub-panel is active
   const [cacheCleared, setCacheCleared] = useState(false);
 
-  const calculateStorage = () => {
+  const storageStats = useMemo(() => {
+    if (currentView !== 'storage') {
+      return { chatCache: '12.4 KB', mediaPhotos: '28.6 KB', totalUsed: '41.0 KB' };
+    }
+    if (cacheCleared) {
+      return { chatCache: '0 KB', mediaPhotos: '0 KB', totalUsed: '0 KB' };
+    }
     try {
       let totalBytes = 0;
       let mediaBytes = 0;
@@ -151,6 +162,7 @@ export default function SettingsDrawer({
 
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
+        if (!key) continue;
         const val = localStorage.getItem(key) || '';
         const bytes = (key.length + val.length) * 2;
         totalBytes += bytes;
@@ -169,19 +181,13 @@ export default function SettingsDrawer({
         return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
       };
 
-      setStorageStats({
+      return {
         chatCache: formatSize(chatBytes || 12600),
         mediaPhotos: formatSize(mediaBytes || 28900),
-        totalUsed: formatSize(totalBytes || 41500)
-      });
+        totalUsed: formatSize(totalBytes || 41500),
+      };
     } catch {
-      setStorageStats({ chatCache: '0 KB', mediaPhotos: '0 KB', totalUsed: '0 KB' });
-    }
-  };
-
-  useEffect(() => {
-    if (currentView === 'storage' && !cacheCleared) {
-      calculateStorage();
+      return { chatCache: '0 KB', mediaPhotos: '0 KB', totalUsed: '0 KB' };
     }
   }, [currentView, cacheCleared]);
 
@@ -197,11 +203,6 @@ export default function SettingsDrawer({
       keysToClear.forEach((k) => localStorage.removeItem(k));
     } catch {}
 
-    setStorageStats({
-      chatCache: '0 KB',
-      mediaPhotos: '0 KB',
-      totalUsed: '0 KB'
-    });
     setCacheCleared(true);
     setTimeout(() => setCacheCleared(false), 3500);
   };
@@ -349,76 +350,85 @@ export default function SettingsDrawer({
     localStorage.setItem('nexo_blocked_users', JSON.stringify(updated));
   };
 
-  const settingsItems = [
-    {
-      id: 'edit_profile',
-      label: 'Profile',
-      icon: User,
-      badge: 'Syncs Live',
-      desc: 'Display name, @username, avatars & photo',
-      action: () => setIsEditProfileOpen(true),
-    },
-    {
-      id: 'devices',
-      label: 'Connected Devices',
-      icon: Laptop,
-      badge: 'QR Sync',
-      desc: 'QR pairing, Admin SDK Audit, Cloud APIs & Mobile Release',
-      action: onOpenConnectedDevices,
-    },
-    {
-      id: 'appearance',
-      label: 'Appearance & Wallpaper',
-      icon: Palette,
-      desc: 'Light / Dark / System mode, Instagram Gradient & WhatsApp Doodle',
-    },
-    {
-      id: 'privacy',
-      label: 'Privacy & Scam Shield',
-      icon: Shield,
-      desc: 'Unknown-sender shield, block list, disappearing timer & app lock',
-    },
-    {
-      id: 'notifications',
-      label: 'Notifications',
-      icon: Bell,
-      desc: 'Message, group & call alerts',
-    },
-    {
-      id: 'chats',
-      label: 'Chats & Media',
-      icon: MessageSquare,
-      desc: 'Enter is send, media auto-download & chat archive',
-    },
-    {
-      id: 'language',
-      label: t('appLanguage') || 'App Language',
-      icon: Globe,
-      desc: `${currentLanguageObj?.name || 'English (US)'} • 31 languages`,
-    },
-    {
-      id: 'storage',
-      label: 'Storage & Data',
-      icon: Database,
-      desc: 'Cache management & network data',
-    },
-    {
-      id: 'account',
-      label: 'Account Security & Info',
-      icon: KeyRound,
-      desc: 'Security alerts, export JSON & account actions',
-    },
-    {
-      id: 'help',
-      label: 'Help & Feedback',
-      icon: HelpCircle,
-      desc: 'FAQ, terms & contact support',
-    },
-  ];
-
-  const filteredItems = settingsItems.filter((item) =>
-    item.label.toLowerCase().includes(searchFilter.toLowerCase())
+  const settingsItems = useMemo(
+    () => [
+      {
+        id: 'edit_profile',
+        label: 'Profile',
+        icon: User,
+        badge: 'Syncs Live',
+        desc: 'Display name, @username, avatars & photo',
+        action: () => setIsEditProfileOpen(true),
+      },
+      {
+        id: 'devices',
+        label: 'Connected Devices',
+        icon: Laptop,
+        badge: 'QR Sync',
+        desc: 'QR pairing, Admin SDK Audit, Cloud APIs & Mobile Release',
+        action: onOpenConnectedDevices,
+      },
+      {
+        id: 'appearance',
+        label: 'Appearance & Wallpaper',
+        icon: Palette,
+        desc: 'Light / Dark / System mode, Instagram Gradient & WhatsApp Doodle',
+      },
+      {
+        id: 'privacy',
+        label: 'Privacy & Scam Shield',
+        icon: Shield,
+        desc: 'Unknown-sender shield, block list, disappearing timer & app lock',
+      },
+      {
+        id: 'notifications',
+        label: 'Notifications',
+        icon: Bell,
+        desc: 'Message, group & call alerts',
+      },
+      {
+        id: 'chats',
+        label: 'Chats & Media',
+        icon: MessageSquare,
+        desc: 'Enter is send, media auto-download & chat archive',
+      },
+      {
+        id: 'language',
+        label: t('appLanguage') || 'App Language',
+        icon: Globe,
+        desc: `${currentLanguageObj?.name || 'English (US)'} • 31 languages`,
+      },
+      {
+        id: 'storage',
+        label: 'Storage & Data',
+        icon: Database,
+        desc: 'Cache management & network data',
+      },
+      {
+        id: 'account',
+        label: 'Account Security & Info',
+        icon: KeyRound,
+        desc: 'Security alerts, export JSON & account actions',
+      },
+      {
+        id: 'help',
+        label: 'Help & Feedback',
+        icon: HelpCircle,
+        desc: 'FAQ, terms & contact support',
+      },
+    ],
+    [t, currentLanguageObj?.name, onOpenConnectedDevices]
   );
+
+  const filteredItems = useMemo(() => {
+    const q = searchFilter.trim().toLowerCase();
+    if (!q) return settingsItems;
+    return settingsItems.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) ||
+        String(item.desc || '').toLowerCase().includes(q)
+    );
+  }, [settingsItems, searchFilter]);
 
   // Sub-header renderer for all sub-pages
   const renderSubHeader = (title, onBack) => (
@@ -1778,10 +1788,18 @@ export default function SettingsDrawer({
                 </p>
               </div>
 
-              <AvatarStudio
-                selectedAvatar={editAvatar}
-                onSelectAvatar={(dataUrl) => setEditAvatar(dataUrl)}
-              />
+              <Suspense
+                fallback={
+                  <div className="p-4 rounded-2xl bg-[#f0f2f5] dark:bg-[#202c33] text-center text-[12.5px] text-[#667781] dark:text-[#8696a0]">
+                    Loading Avatar Studio...
+                  </div>
+                }
+              >
+                <AvatarStudio
+                  selectedAvatar={editAvatar}
+                  onSelectAvatar={(dataUrl) => setEditAvatar(dataUrl)}
+                />
+              </Suspense>
 
               {/* Display Name Input */}
               <div>
@@ -1864,3 +1882,5 @@ export default function SettingsDrawer({
     </div>
   );
 }
+
+export default React.memo(SettingsDrawer);

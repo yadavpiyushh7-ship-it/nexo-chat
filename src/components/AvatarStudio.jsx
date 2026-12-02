@@ -108,6 +108,7 @@ export default function AvatarStudio({ selectedAvatar, onSelectAvatar, compact =
   const activeStyleObj = ILLUSTRATED_STYLES.find((s) => s.id === activeStyleId)?.style || avataaars;
 
   const avatarOptions3D = useMemo(() => {
+    if (modeTab !== '3d') return [];
     const cleanHex = activeBgHex.replace('#', '');
     return seeds.map((seed, idx) => {
       let rawSvg = '';
@@ -126,9 +127,10 @@ export default function AvatarStudio({ selectedAvatar, onSelectAvatar, compact =
         dataUri: wrapInGlossy3DSphere(rawSvg, activeBgHex, uid),
       };
     });
-  }, [activeBgHex, seeds]);
+  }, [modeTab, activeBgHex, seeds]);
 
   const illustratedOptions = useMemo(() => {
+    if (modeTab !== 'illustrated') return [];
     const cleanHex = activeBgHex.replace('#', '');
     return seeds.map((seed) => {
       const dataUri = createAvatar(activeStyleObj, {
@@ -138,7 +140,7 @@ export default function AvatarStudio({ selectedAvatar, onSelectAvatar, compact =
       }).toDataUri();
       return { seed, dataUri };
     });
-  }, [activeStyleObj, activeBgHex, seeds]);
+  }, [modeTab, activeStyleObj, activeBgHex, seeds]);
 
   const handleShuffle = () => {
     const stamp = Math.random().toString(36).slice(2, 7);
